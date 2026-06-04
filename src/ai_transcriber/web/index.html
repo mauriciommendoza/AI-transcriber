@@ -96,6 +96,12 @@
       .legend .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; vertical-align: middle; margin-right: 4px; }
       .legend .swatch.low { background: var(--amber); }
       .legend .swatch.edited { background: var(--green); }
+      .legend .swatch.suggested { background: #b5179e; }
+      .word.suggested { box-shadow: inset 0 -2px 0 #b5179e; }
+      .badge { display: inline-flex; align-items: center; gap: 5px; margin: 0 4px; padding: 1px 7px; font-size: 0.7rem; background: #fbeaf6; border: 1px solid #d98fc4; border-radius: 10px; color: #7a1f63; vertical-align: middle; white-space: nowrap; }
+      .badge button { font: inherit; border: none; background: none; cursor: pointer; padding: 0 1px; line-height: 1; }
+      .badge-accept { color: var(--green); }
+      .badge-reject { color: #b00020; }
       @media (max-width: 720px) {
         body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
         .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
@@ -122,6 +128,7 @@
           <div class="legend">
             <span><span class="swatch low"></span>low confidence</span>
             <span><span class="swatch edited"></span>edited</span>
+            <span><span class="swatch suggested"></span>suggested</span>
             <span>click a word to seek · double-click to edit</span>
           </div>
         </div>
@@ -247,6 +254,7 @@
           return;
         }
         renderTranscript(transcript);
+        await loadSuggestions(id);
         const wordCount = words.length;
         setStatus(`${transcript.language} · ${transcript.segments.length} segments · ${wordCount} words`);
       }
@@ -325,28 +333,96 @@
         });
       }
 
-      async function saveWord(span) {
-        const text = (span.textContent || "").trim();
-        if (!text || text === span.dataset.original) return;
+      async function patchWord(segId, wordIdx, text) {
         try {
           const response = await fetch(
-            `/api/videos/${currentId}/segments/${span.dataset.segId}/words/${span.dataset.wordIdx}`,
+            `/api/videos/${currentId}/segments/${segId}/words/${wordIdx}`,
             {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ text }),
             },
           );
-          if (!response.ok) {
-            setStatus("Edit failed to save.");
-            return;
-          }
+          return response.ok;
+        } catch (error) {
+          setStatus(`Edit failed: ${error.message}`);
+          return false;
+        }
+      }
+
+      async function saveWord(span) {
+        const text = (span.textContent || "").trim();
+        if (!text || text === span.dataset.original) return;
+        if (await patchWord(span.dataset.segId, span.dataset.wordIdx, text)) {
           span.dataset.original = text;
           span.textContent = text;
           span.classList.add("edited");
-        } catch (error) {
-          setStatus(`Edit failed: ${error.message}`);
+        } else {
+          setStatus("Edit failed to save.");
         }
+      }
+
+      function wordSpan(segId, wordIdx) {
+        return document.querySelector(`.word[data-seg-id="${segId}"][data-word-idx="${wordIdx}"]`);
+      }
+
+      async function loadSuggestions(id) {
+        const response = await fetch(`/api/videos/${id}/suggestions`);
+        if (!response.ok) return; // 404 = nothing audited yet
+        const data = await response.json();
+        for (const suggestion of data.suggestions) {
+          if (suggestion.status && suggestion.status !== "pending") continue;
+          renderSuggestionBadge(suggestion);
+        }
+      }
+
+      function renderSuggestionBadge(suggestion) {
+        const [start, end] = suggestion.word_range;
+        const spans = [];
+        for (let i = start; i <= end; i++) {
+          const span = wordSpan(suggestion.segment_id, i);
+          if (span) {
+            span.classList.add("suggested");
+            spans.push(span);
+          }
+        }
+        if (spans.length === 0) return;
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.title = suggestion.reason || "";
+        const label = document.createElement("span");
+        label.textContent = `→ ${suggestion.suggested}`;
+        const accept = document.createElement("button");
+        accept.className = "badge-accept";
+        accept.textContent = "✓";
+        accept.title = "accept";
+        const reject = document.createElement("button");
+        reject.className = "badge-reject";
+        reject.textContent = "✗";
+        reject.title = "reject";
+        accept.addEventListener("click", () => acceptSuggestion(suggestion, spans, badge));
+        reject.addEventListener("click", () => {
+          spans.forEach((span) => span.classList.remove("suggested"));
+          badge.remove();
+        });
+        badge.append(label, accept, reject);
+        spans[spans.length - 1].after(badge);
+      }
+
+      async function acceptSuggestion(suggestion, spans, badge) {
+        const [start, end] = suggestion.word_range;
+        const tokens = suggestion.suggested.trim().split(/\s+/);
+        for (let i = 0; i <= end - start && tokens[i] !== undefined; i++) {
+          const idx = start + i;
+          const span = wordSpan(suggestion.segment_id, idx);
+          if (span && (await patchWord(suggestion.segment_id, idx, tokens[i]))) {
+            span.textContent = tokens[i];
+            span.dataset.original = tokens[i];
+            span.classList.add("edited");
+            span.classList.remove("suggested");
+          }
+        }
+        badge.remove();
       }
 
       function findActiveIndex(time) {
