@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     # ASR (Stage 1 -- faster-whisper)
     whisper_model: str = "large-v3"
     whisper_compute_type: str = "int8_float16"
+    whisper_device: str = "auto"
     language: str = "es"
 
     # Auditor (Stage 2 -- Ollama)

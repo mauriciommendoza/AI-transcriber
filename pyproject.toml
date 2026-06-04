@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.136.3",
+    "faster-whisper>=1.2.1",
     "imageio-ffmpeg>=0.6.0",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.14.1",
@@ -41,7 +42,7 @@ explicit_package_bases = true
 namespace_packages = true
 
 [[tool.mypy.overrides]]
-module = ["imageio_ffmpeg.*"]
+module = ["imageio_ffmpeg.*", "faster_whisper.*", "ctranslate2.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

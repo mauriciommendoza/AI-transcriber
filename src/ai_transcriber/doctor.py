@@ -226,6 +226,31 @@ def check_cuda() -> CheckResult:
     return CheckResult("CUDA", Status.OK, f"driver supports up to CUDA {version}")
 
 
+def _ctranslate2_cuda_count() -> int:
+    # Imported lazily: the doctor must still run (and report) when the ASR stack is absent.
+    try:
+        import ctranslate2
+
+        return int(ctranslate2.get_cuda_device_count())
+    except Exception:
+        return 0
+
+
+def check_faster_whisper() -> CheckResult:
+    if importlib.util.find_spec("faster_whisper") is None:
+        return CheckResult("ASR (faster-whisper)", Status.FAIL, "not installed -- run `uv sync`")
+    cuda_count = _ctranslate2_cuda_count()
+    if cuda_count > 0:
+        return CheckResult(
+            "ASR (faster-whisper)", Status.OK, f"installed; {cuda_count} CUDA device(s)"
+        )
+    return CheckResult(
+        "ASR (faster-whisper)",
+        Status.WARN,
+        "installed; no usable CUDA -- transcription will run on CPU (slow)",
+    )
+
+
 def check_ollama(settings: Settings) -> list[CheckResult]:
     tags = _fetch_ollama_tags(settings.ollama_host)
     if tags is None:
@@ -254,6 +279,7 @@ def run_checks(settings: Settings) -> list[CheckResult]:
         check_ffmpeg(),
         check_gpu(settings.recommended_vram_gb),
         check_cuda(),
+        check_faster_whisper(),
     ]
     results.extend(check_ollama(settings))
     return results

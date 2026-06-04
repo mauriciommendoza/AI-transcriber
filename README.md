@@ -9,8 +9,9 @@ data for later fine-tuning.
 APIs, no API keys, fully offline after the one-time model downloads.
 
 > **Status — in active development.** Implemented so far: the environment preflight
-> (`ai-transcriber-doctor`) and video ingestion (upload → 16 kHz mono WAV → SQLite
-> metadata). Next: the faster-whisper transcriber, the Ollama auditor, and the
+> (`ai-transcriber-doctor`), video ingestion (upload → 16 kHz mono WAV → SQLite
+> metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
+> with GPU→CPU fallback). Next: the Ollama auditor, the transcript/media API, and the
 > synced player/editor.
 
 ## Architecture
@@ -33,6 +34,9 @@ A FastAPI backend serves a single hand-built HTML/JS page (the player/editor).
 
 ffmpeg is **not** required system-wide — a static binary ships with the
 `imageio-ffmpeg` dependency.
+
+The first transcription downloads the chosen Whisper model from Hugging Face
+(~3 GB for `large-v3`); after that it runs fully offline.
 
 ## Preflight check
 
@@ -76,7 +80,8 @@ All settings are overridable via `AIT_`-prefixed environment variables (or a
 |---|---|---|
 | `AIT_DATA_DIR` | `data` | Root for videos, audio, and the SQLite database |
 | `AIT_WHISPER_MODEL` | `large-v3` | faster-whisper model |
-| `AIT_WHISPER_COMPUTE_TYPE` | `int8_float16` | ASR precision / VRAM trade-off |
+| `AIT_WHISPER_COMPUTE_TYPE` | `int8_float16` | ASR precision / VRAM trade-off (GPU) |
+| `AIT_WHISPER_DEVICE` | `auto` | ASR device: `auto` (GPU→CPU), `cuda`, or `cpu` |
 | `AIT_LANGUAGE` | `es` | Forced transcription language |
 | `AIT_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
 | `AIT_OLLAMA_MODEL` | `qwen2.5:7b-instruct` | Auditor model |
