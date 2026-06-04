@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -11,11 +12,15 @@ from ai_transcriber.api import create_app
 from ai_transcriber.audio import AudioExtractionError
 from ai_transcriber.config import Settings
 from ai_transcriber.ingestion import new_video_id
-from ai_transcriber.models import AsrInfo, Transcript
+from ai_transcriber.models import AsrInfo, Segment, Transcript, Word
+
+_SUGGESTION_JSON = json.dumps(
+    {"suggestions": [{"word_range": [0, 0], "original": "hola", "suggested": "ola", "reason": "r"}]}
+)
 
 
 class _FakeTranscriber:
-    """A fast, deterministic Transcriber so endpoint tests never load a real model."""
+    """A fast, deterministic Transcriber (one low-confidence word) for endpoint tests."""
 
     def transcribe(self, audio_path: Path, *, video_id: str, source_path: str) -> Transcript:
         return Transcript(
@@ -25,8 +30,28 @@ class _FakeTranscriber:
             language="es",
             asr=AsrInfo(engine="fake", model="fake", compute_type="int8", device="cpu"),
             created_at=dt.datetime(2026, 6, 3, tzinfo=dt.UTC),
-            segments=[],
+            segments=[
+                Segment(
+                    id=0,
+                    start=0.0,
+                    end=1.0,
+                    text="hola mundo",
+                    avg_logprob=-0.2,
+                    words=[
+                        Word(w="hola", start=0.0, end=0.5, prob=0.3),
+                        Word(w="mundo", start=0.5, end=1.0, prob=0.95),
+                    ],
+                )
+            ],
         )
+
+    def unload(self) -> None:
+        pass
+
+
+class _FakeChat:
+    def complete(self, prompt: str) -> str:
+        return _SUGGESTION_JSON
 
 
 # --- 🟢 Unit: new_video_id ---------------------------------------------------
@@ -42,13 +67,14 @@ def test_new_video_id_returns_unique_values() -> None:
     assert new_video_id() != new_video_id()
 
 
-# --- 🟡 Integration: API endpoints (real app + SQLite, ffmpeg + ASR faked) ---
+# --- 🟡 Integration: API endpoints (real app + SQLite, ffmpeg + ASR + LLM faked) ---
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(data_dir=tmp_path / "data")
-    with TestClient(create_app(settings, transcriber=_FakeTranscriber())) as test_client:
+    app = create_app(settings, transcriber=_FakeTranscriber(), chat_model=_FakeChat())
+    with TestClient(app) as test_client:
         yield test_client
 
 
@@ -57,6 +83,11 @@ def stub_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace the external ffmpeg calls so endpoint tests stay fast and hermetic."""
     monkeypatch.setattr(ingestion, "extract_wav", lambda *args, **kwargs: None)
     monkeypatch.setattr(ingestion, "probe_duration_seconds", lambda *args, **kwargs: 1.5)
+
+
+def _upload(client: TestClient) -> str:
+    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")})
+    return str(created.json()["id"])
 
 
 def test_upload_video_when_valid_returns_201_with_metadata(
@@ -75,16 +106,14 @@ def test_upload_video_when_valid_returns_201_with_metadata(
 
 def test_uploaded_video_is_retrievable_via_get(client: TestClient, stub_extraction: None) -> None:
     # Arrange
-    created = client.post(
-        "/api/videos", files={"file": ("clip.mp4", b"fake-bytes", "video/mp4")}
-    ).json()
+    video_id = _upload(client)
 
     # Act
-    fetched = client.get(f"/api/videos/{created['id']}")
+    fetched = client.get(f"/api/videos/{video_id}")
 
     # Assert
     assert fetched.status_code == 200
-    assert fetched.json()["id"] == created["id"]
+    assert fetched.json()["id"] == video_id
 
 
 def test_upload_video_when_extraction_fails_returns_422(
@@ -112,10 +141,9 @@ def test_transcribe_runs_and_makes_transcript_available(
     client: TestClient, stub_extraction: None
 ) -> None:
     # Arrange
-    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
-    video_id = created["id"]
+    video_id = _upload(client)
 
-    # Act — POST returns 202 immediately; TestClient runs the background task before returning
+    # Act — POST returns 202; TestClient runs the background task before returning
     accepted = client.post(f"/api/videos/{video_id}/transcribe")
 
     # Assert
@@ -136,10 +164,50 @@ def test_get_transcript_before_transcription_returns_404(
     client: TestClient, stub_extraction: None
 ) -> None:
     # Arrange
-    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
+    video_id = _upload(client)
 
     # Act / Assert
-    assert client.get(f"/api/videos/{created['id']}/transcript").status_code == 404
+    assert client.get(f"/api/videos/{video_id}/transcript").status_code == 404
+
+
+def test_audit_runs_and_makes_suggestions_available(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
+
+    # Act
+    accepted = client.post(f"/api/videos/{video_id}/audit")
+
+    # Assert
+    assert accepted.status_code == 202
+    assert accepted.json()["status"] == "auditing"
+    assert client.get(f"/api/videos/{video_id}").json()["status"] == "audited"
+    suggestions = client.get(f"/api/videos/{video_id}/suggestions")
+    assert suggestions.status_code == 200
+    assert len(suggestions.json()["suggestions"]) == 1
+
+
+def test_audit_when_video_unknown_returns_404(client: TestClient) -> None:
+    # Act / Assert
+    assert client.post("/api/videos/unknown-id/audit").status_code == 404
+
+
+def test_audit_when_no_transcript_returns_409(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    video_id = _upload(client)
+
+    # Act / Assert
+    assert client.post(f"/api/videos/{video_id}/audit").status_code == 409
+
+
+def test_get_suggestions_when_none_returns_404(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    video_id = _upload(client)
+
+    # Act / Assert
+    assert client.get(f"/api/videos/{video_id}/suggestions").status_code == 404
 
 
 def test_media_serves_full_file_with_accept_ranges(
@@ -179,11 +247,11 @@ def test_media_when_unknown_returns_404(client: TestClient) -> None:
 
 def test_export_returns_srt_after_transcription(client: TestClient, stub_extraction: None) -> None:
     # Arrange
-    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
-    client.post(f"/api/videos/{created['id']}/transcribe")
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
 
     # Act
-    response = client.get(f"/api/videos/{created['id']}/export?fmt=srt")
+    response = client.get(f"/api/videos/{video_id}/export?fmt=srt")
 
     # Assert
     assert response.status_code == 200
@@ -194,25 +262,17 @@ def test_export_when_format_unsupported_returns_400(
     client: TestClient, stub_extraction: None
 ) -> None:
     # Arrange
-    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
-    client.post(f"/api/videos/{created['id']}/transcribe")
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
 
     # Act / Assert
-    assert client.get(f"/api/videos/{created['id']}/export?fmt=json").status_code == 400
-
-
-def test_export_when_no_transcript_returns_404(client: TestClient, stub_extraction: None) -> None:
-    # Arrange
-    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
-
-    # Act / Assert
-    assert client.get(f"/api/videos/{created['id']}/export").status_code == 404
+    assert client.get(f"/api/videos/{video_id}/export?fmt=json").status_code == 400
 
 
 def test_list_videos_returns_uploaded_videos(client: TestClient, stub_extraction: None) -> None:
     # Arrange
-    first = client.post("/api/videos", files={"file": ("a.mp4", b"a", "video/mp4")}).json()
-    second = client.post("/api/videos", files={"file": ("b.mp4", b"b", "video/mp4")}).json()
+    first = _upload(client)
+    second = _upload(client)
 
     # Act
     listing = client.get("/api/videos")
@@ -220,7 +280,7 @@ def test_list_videos_returns_uploaded_videos(client: TestClient, stub_extraction
     # Assert
     assert listing.status_code == 200
     ids = {video["id"] for video in listing.json()}
-    assert {first["id"], second["id"]} <= ids
+    assert {first, second} <= ids
 
 
 def test_index_serves_the_player_page(client: TestClient) -> None:

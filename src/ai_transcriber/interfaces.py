@@ -15,6 +15,10 @@ class Transcriber(Protocol):
 
     def transcribe(self, audio_path: Path, *, video_id: str, source_path: str) -> Transcript: ...
 
+    def unload(self) -> None:
+        """Release the loaded model and its GPU memory (no-op if nothing is loaded)."""
+        ...
+
 
 class ChatModel(Protocol):
     """Completes a text prompt with a local LLM and returns the raw response.

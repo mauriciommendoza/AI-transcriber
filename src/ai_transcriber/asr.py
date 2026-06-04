@@ -6,6 +6,7 @@ CPU when CUDA/cuDNN is unavailable, so transcription degrades instead of crashin
 """
 
 import datetime as dt
+import gc
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
@@ -95,6 +96,12 @@ class FasterWhisperTranscriber:
             segments=segments,
             created_at=dt.datetime.now(dt.UTC),
         )
+
+    def unload(self) -> None:
+        # Drop the model reference and force GC so CTranslate2 frees its GPU memory
+        # before the Ollama auditor runs (the 8 GB budget can't hold both).
+        self._model = None
+        gc.collect()
 
     def _ensure_model(self) -> _WhisperModel:
         if self._model is None:

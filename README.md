@@ -12,8 +12,9 @@ APIs, no API keys, fully offline after the one-time model downloads.
 > (`ai-transcriber-doctor`), video ingestion (upload → 16 kHz mono WAV → SQLite
 > metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
 > with GPU→CPU fallback), the transcription API, Range-enabled media streaming, transcript
-> export (SRT/VTT/TXT), and a **web player** with synced word highlighting + click-to-seek.
-> Next: inline editing + correction capture, then the Ollama auditor.
+> export (SRT/VTT/TXT), a **web player** with synced word highlighting + click-to-seek,
+> and the **Ollama auditor** (span-scoped suggestions on low-confidence words). Next:
+> inline editing (apply/accept suggestions) + correction capture.
 
 ## Architecture
 
@@ -80,7 +81,14 @@ curl http://127.0.0.1:8000/api/videos/<video_id>/transcript
 
 # 5. Export the transcript (fmt = srt | vtt | txt)
 curl "http://127.0.0.1:8000/api/videos/<video_id>/export?fmt=srt"
+
+# 6. (Optional) Audit low-confidence words with the local LLM, then read suggestions
+curl -X POST http://127.0.0.1:8000/api/videos/<video_id>/audit
+curl http://127.0.0.1:8000/api/videos/<video_id>/suggestions
 ```
+
+The auditor runs Ollama with `keep_alive=0` and the ASR model is released from VRAM
+first, so the two stages never sit in GPU memory together (the 8 GB budget).
 
 The video itself streams (with HTTP Range support, so browser seeking works) at
 `GET /media/<video_id>`.

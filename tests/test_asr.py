@@ -143,3 +143,22 @@ def test_transcribe_builds_transcript_and_requests_spanish_word_timestamps() -> 
     assert model.last_call["language"] == "es"
     assert model.last_call["word_timestamps"] is True
     assert model.last_call["vad_filter"] is True
+
+
+def test_unload_forces_model_reload_on_next_transcribe() -> None:
+    # Arrange
+    devices: list[str] = []
+
+    def loader(model_name: str, device: str, compute_type: str) -> FakeModel:
+        devices.append(device)
+        return FakeModel()
+
+    transcriber = FasterWhisperTranscriber(Settings(), loader=loader)
+
+    # Act
+    transcriber.transcribe(Path("a.wav"), video_id="v", source_path="s")
+    transcriber.unload()
+    transcriber.transcribe(Path("a.wav"), video_id="v", source_path="s")
+
+    # Assert — the model is loaded again after unload
+    assert len(devices) == 2

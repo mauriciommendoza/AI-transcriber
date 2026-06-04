@@ -1,4 +1,4 @@
-"""FastAPI application: ingestion, transcription, and transcript endpoints."""
+"""FastAPI application: ingestion, transcription, audit, and media endpoints."""
 
 import shutil
 from pathlib import Path
@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 
 from ai_transcriber.asr import FasterWhisperTranscriber
 from ai_transcriber.audio import AudioExtractionError
+from ai_transcriber.auditing import Auditor
 from ai_transcriber.config import Settings, get_settings
 from ai_transcriber.export import (
     SUPPORTED_FORMATS,
@@ -16,23 +17,28 @@ from ai_transcriber.export import (
     render,
 )
 from ai_transcriber.ingestion import IngestionService, new_video_id
-from ai_transcriber.interfaces import Transcriber
-from ai_transcriber.models import Transcript, Video, VideoStatus
-from ai_transcriber.pipeline import TranscriptionService
+from ai_transcriber.interfaces import ChatModel, Transcriber
+from ai_transcriber.models import AuditResult, Transcript, Video, VideoStatus
+from ai_transcriber.ollama_chat import OllamaChatModel
+from ai_transcriber.pipeline import AuditService, TranscriptionService
 from ai_transcriber.storage import VideoRepository
+from ai_transcriber.suggestions import SuggestionStore
 from ai_transcriber.transcripts import TranscriptStore
 
 _WEB_DIR = Path(__file__).parent / "web"
 
 
 def create_app(
-    settings: Settings | None = None, *, transcriber: Transcriber | None = None
+    settings: Settings | None = None,
+    *,
+    transcriber: Transcriber | None = None,
+    chat_model: ChatModel | None = None,
 ) -> FastAPI:
-    """Build the FastAPI app, wiring ingestion + transcription against `settings`.
+    """Build the FastAPI app, wiring the pipeline against `settings`.
 
     Used as the uvicorn factory (``uvicorn ai_transcriber.api:create_app --factory``)
-    and in tests, where a temp-directory ``Settings`` and an injected fake
-    ``Transcriber`` keep each run isolated and fast.
+    and in tests, where a temp-directory ``Settings`` plus injected fake ``Transcriber``
+    / ``ChatModel`` keep each run isolated and fast.
     """
     active_settings = settings or get_settings()
     repository = VideoRepository(active_settings.db_path)
@@ -41,13 +47,32 @@ def create_app(
         active_settings.videos_dir,
         active_settings.audio_dir,
         active_settings.transcripts_dir,
+        active_settings.suggestions_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
 
     ingestion = IngestionService(active_settings, repository)
-    store = TranscriptStore(active_settings.transcripts_dir)
+    transcript_store = TranscriptStore(active_settings.transcripts_dir)
+    suggestion_store = SuggestionStore(active_settings.suggestions_dir)
     engine = transcriber if transcriber is not None else FasterWhisperTranscriber(active_settings)
-    transcription = TranscriptionService(engine, store, repository)
+    transcription = TranscriptionService(engine, transcript_store, repository)
+
+    chat = (
+        chat_model
+        if chat_model is not None
+        else OllamaChatModel(
+            active_settings.ollama_host,
+            active_settings.ollama_model,
+            temperature=active_settings.ollama_temperature,
+        )
+    )
+    auditor = Auditor(
+        chat,
+        model_name=active_settings.ollama_model,
+        temperature=active_settings.ollama_temperature,
+        threshold=active_settings.audit_confidence_threshold,
+    )
+    audit = AuditService(auditor, transcript_store, suggestion_store, repository)
 
     app = FastAPI(title="AI Transcriber")
 
@@ -69,6 +94,10 @@ def create_app(
         except AudioExtractionError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @app.get("/api/videos")
+    def list_videos() -> list[Video]:
+        return repository.list_all()
+
     @app.get("/api/videos/{video_id}")
     def get_video(video_id: str) -> Video:
         video = repository.get(video_id)
@@ -87,14 +116,34 @@ def create_app(
 
     @app.get("/api/videos/{video_id}/transcript")
     def get_transcript(video_id: str) -> Transcript:
-        transcript = store.load(video_id)
+        transcript = transcript_store.load(video_id)
         if transcript is None:
             raise HTTPException(status_code=404, detail="transcript not found")
         return transcript
 
+    @app.post("/api/videos/{video_id}/audit", status_code=202)
+    def audit_video(video_id: str, background: BackgroundTasks) -> Video:
+        video = repository.get(video_id)
+        if video is None:
+            raise HTTPException(status_code=404, detail="video not found")
+        if transcript_store.load(video_id) is None:
+            raise HTTPException(status_code=409, detail="video has no transcript yet")
+        # Free the ASR model's VRAM before the LLM runs (sequential 8 GB budget).
+        engine.unload()
+        repository.set_status(video_id, VideoStatus.AUDITING)
+        background.add_task(audit.audit, video_id)
+        return video.model_copy(update={"status": VideoStatus.AUDITING})
+
+    @app.get("/api/videos/{video_id}/suggestions")
+    def get_suggestions(video_id: str) -> AuditResult:
+        result = suggestion_store.load(video_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="no suggestions found")
+        return result
+
     @app.get("/api/videos/{video_id}/export")
     def export_transcript(video_id: str, fmt: str = "srt") -> PlainTextResponse:
-        transcript = store.load(video_id)
+        transcript = transcript_store.load(video_id)
         if transcript is None:
             raise HTTPException(status_code=404, detail="transcript not found")
         try:
@@ -115,10 +164,6 @@ def create_app(
         if not source.exists():
             raise HTTPException(status_code=404, detail="media file is missing")
         return FileResponse(source)
-
-    @app.get("/api/videos")
-    def list_videos() -> list[Video]:
-        return repository.list_all()
 
     @app.get("/", response_class=FileResponse)
     def index() -> FileResponse:
