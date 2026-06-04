@@ -23,6 +23,21 @@ A two-stage pipeline (the stages never sit in VRAM at the same time):
 - A local NVIDIA GPU with CUDA for GPU transcription (CPU fallback supported)
 - [Ollama](https://ollama.com/) for the auditor stage
 
+## Preflight check
+
+Before running on a new machine, verify it meets the requirements:
+
+```bash
+uv run ai-transcriber-doctor
+```
+
+It checks Python, GPU/VRAM, CUDA, ffmpeg, and Ollama (server + required model),
+printing `OK` / `WARN` / `FAIL` per component. A `WARN` means a degraded fallback
+exists (e.g. no GPU falls back to CPU transcription); a `FAIL` means the app cannot
+run as-is. The command exits non-zero if any check fails, so it can gate startup.
+Defaults are overridable via `AIT_`-prefixed environment variables (e.g.
+`AIT_OLLAMA_MODEL`, `AIT_WHISPER_COMPUTE_TYPE`).
+
 ## Development
 
 ```bash

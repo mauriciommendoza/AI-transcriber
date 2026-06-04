@@ -1,0 +1,43 @@
+"""Application settings, overridable via ``AIT_``-prefixed environment variables.
+
+Centralizing configuration here lets one build adapt to different machines without
+code edits -- e.g. ``AIT_WHISPER_COMPUTE_TYPE=int8`` on a smaller GPU, or
+``AIT_OLLAMA_MODEL=qwen2.5:3b`` when the post-ASR VRAM budget is tight.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Runtime configuration; every field is overridable via an ``AIT_`` env var."""
+
+    model_config = SettingsConfigDict(env_prefix="AIT_", env_file=".env", extra="ignore")
+
+    # Storage
+    data_dir: Path = Path("data")
+
+    # ASR (Stage 1 -- faster-whisper)
+    whisper_model: str = "large-v3"
+    whisper_compute_type: str = "int8_float16"
+    language: str = "es"
+
+    # Auditor (Stage 2 -- Ollama)
+    ollama_host: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:7b-instruct"
+
+    # Web server
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+    # Preflight: recommended VRAM for the GPU transcription path (GB).
+    # large-v3 at int8_float16 needs roughly 2 GB; 6 GB leaves headroom for activations.
+    recommended_vram_gb: float = 6.0
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return a process-cached Settings instance (environment is read once)."""
+    return Settings()
