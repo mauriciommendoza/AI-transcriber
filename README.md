@@ -11,9 +11,9 @@ APIs, no API keys, fully offline after the one-time model downloads.
 > **Status — in active development.** Implemented so far: the environment preflight
 > (`ai-transcriber-doctor`), video ingestion (upload → 16 kHz mono WAV → SQLite
 > metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
-> with GPU→CPU fallback), and the transcription API (upload → transcribe → transcript
-> JSON). Next: media streaming + transcript export, the synced player/editor, and the
-> Ollama auditor.
+> with GPU→CPU fallback), the transcription API (upload → transcribe → transcript JSON),
+> Range-enabled media streaming, and transcript export (SRT/VTT/TXT). Next: the synced
+> player/editor, then the Ollama auditor.
 
 ## Architecture
 
@@ -73,7 +73,13 @@ curl http://127.0.0.1:8000/api/videos/<video_id>
 
 # 4. Fetch the word-timestamped transcript JSON
 curl http://127.0.0.1:8000/api/videos/<video_id>/transcript
+
+# 5. Export the transcript (fmt = srt | vtt | txt)
+curl "http://127.0.0.1:8000/api/videos/<video_id>/export?fmt=srt"
 ```
+
+The video itself streams (with HTTP Range support, so browser seeking works) at
+`GET /media/<video_id>`.
 
 Uploaded videos, extracted audio, and the SQLite database are written under
 `./data/` by default (override with `AIT_DATA_DIR`).

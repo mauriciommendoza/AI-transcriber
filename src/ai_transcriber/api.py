@@ -4,10 +4,17 @@ import shutil
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from ai_transcriber.asr import FasterWhisperTranscriber
 from ai_transcriber.audio import AudioExtractionError
 from ai_transcriber.config import Settings, get_settings
+from ai_transcriber.export import (
+    SUPPORTED_FORMATS,
+    UnsupportedFormatError,
+    media_type_for,
+    render,
+)
 from ai_transcriber.ingestion import IngestionService, new_video_id
 from ai_transcriber.interfaces import Transcriber
 from ai_transcriber.models import Transcript, Video, VideoStatus
@@ -82,5 +89,29 @@ def create_app(
         if transcript is None:
             raise HTTPException(status_code=404, detail="transcript not found")
         return transcript
+
+    @app.get("/api/videos/{video_id}/export")
+    def export_transcript(video_id: str, fmt: str = "srt") -> PlainTextResponse:
+        transcript = store.load(video_id)
+        if transcript is None:
+            raise HTTPException(status_code=404, detail="transcript not found")
+        try:
+            body = render(transcript, fmt)
+        except UnsupportedFormatError as exc:
+            supported = ", ".join(SUPPORTED_FORMATS)
+            raise HTTPException(
+                status_code=400, detail=f"unsupported format '{fmt}'; use one of {supported}"
+            ) from exc
+        return PlainTextResponse(body, media_type=media_type_for(fmt))
+
+    @app.get("/media/{video_id}")
+    def stream_media(video_id: str) -> FileResponse:
+        video = repository.get(video_id)
+        if video is None:
+            raise HTTPException(status_code=404, detail="video not found")
+        source = Path(video.source_path)
+        if not source.exists():
+            raise HTTPException(status_code=404, detail="media file is missing")
+        return FileResponse(source)
 
     return app

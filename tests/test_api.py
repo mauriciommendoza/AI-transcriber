@@ -140,3 +140,70 @@ def test_get_transcript_before_transcription_returns_404(
 
     # Act / Assert
     assert client.get(f"/api/videos/{created['id']}/transcript").status_code == 404
+
+
+def test_media_serves_full_file_with_accept_ranges(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    content = b"0123456789abcdef"
+    created = client.post("/api/videos", files={"file": ("clip.mp4", content, "video/mp4")}).json()
+
+    # Act
+    response = client.get(f"/media/{created['id']}")
+
+    # Assert
+    assert response.status_code == 200
+    assert response.headers.get("accept-ranges") == "bytes"
+    assert response.content == content
+
+
+def test_media_supports_range_request(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    content = b"0123456789abcdef"
+    created = client.post("/api/videos", files={"file": ("clip.mp4", content, "video/mp4")}).json()
+
+    # Act
+    response = client.get(f"/media/{created['id']}", headers={"Range": "bytes=0-3"})
+
+    # Assert
+    assert response.status_code == 206
+    assert response.headers["content-range"] == f"bytes 0-3/{len(content)}"
+    assert response.content == b"0123"
+
+
+def test_media_when_unknown_returns_404(client: TestClient) -> None:
+    # Act / Assert
+    assert client.get("/media/unknown-id").status_code == 404
+
+
+def test_export_returns_srt_after_transcription(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
+    client.post(f"/api/videos/{created['id']}/transcribe")
+
+    # Act
+    response = client.get(f"/api/videos/{created['id']}/export?fmt=srt")
+
+    # Assert
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-subrip")
+
+
+def test_export_when_format_unsupported_returns_400(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
+    client.post(f"/api/videos/{created['id']}/transcribe")
+
+    # Act / Assert
+    assert client.get(f"/api/videos/{created['id']}/export?fmt=json").status_code == 400
+
+
+def test_export_when_no_transcript_returns_404(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
+
+    # Act / Assert
+    assert client.get(f"/api/videos/{created['id']}/export").status_code == 404
