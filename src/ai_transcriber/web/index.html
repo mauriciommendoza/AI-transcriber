@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Transcriber</title>
+    <style>
+      :root {
+        --bg: #faf9f7;
+        --panel: #ffffff;
+        --ink: #1f2933;
+        --muted: #7b8794;
+        --line: #e6e3de;
+        --accent: #2f6f8f;
+        --accent-soft: #d8ecf3;
+        --shadow: 0 1px 3px rgba(31, 41, 51, 0.08);
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        display: grid;
+        grid-template-columns: 290px 1fr;
+        height: 100vh;
+        overflow: hidden;
+      }
+      .sidebar {
+        border-right: 1px solid var(--line);
+        background: var(--panel);
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        overflow-y: auto;
+      }
+      .sidebar h1 { font-size: 1.05rem; letter-spacing: 0.02em; margin: 0; font-weight: 650; }
+      .sidebar .tagline { color: var(--muted); font-size: 0.78rem; margin: -10px 0 0; }
+      .upload { display: flex; flex-direction: column; gap: 8px; }
+      .upload input[type="file"] { font-size: 0.8rem; }
+      button {
+        font: inherit;
+        font-size: 0.85rem;
+        padding: 8px 12px;
+        border: 1px solid var(--accent);
+        background: var(--accent);
+        color: #fff;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      button:hover { filter: brightness(1.05); }
+      button.ghost { background: transparent; color: var(--accent); }
+      .video-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+      .video-list li {
+        padding: 9px 10px;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 0.82rem;
+        line-height: 1.3;
+        border: 1px solid transparent;
+      }
+      .video-list li:hover { background: var(--bg); }
+      .video-list li.selected { background: var(--accent-soft); border-color: var(--accent); }
+      .video-list .status { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+      .stage { overflow-y: auto; padding: 0; }
+      .empty { color: var(--muted); display: grid; place-items: center; height: 100%; font-size: 0.95rem; }
+      .video-wrap {
+        position: sticky;
+        top: 0;
+        background: var(--bg);
+        padding: 20px 24px 12px;
+        border-bottom: 1px solid var(--line);
+        z-index: 2;
+      }
+      video { width: 100%; max-height: 42vh; background: #000; border-radius: 12px; box-shadow: var(--shadow); display: block; }
+      .status-bar { color: var(--muted); font-size: 0.8rem; margin-top: 8px; min-height: 1.2em; }
+      .transcript {
+        max-width: 70ch;
+        margin: 0 auto;
+        padding: 28px 24px 60vh;
+        line-height: 1.9;
+        font-size: 1.05rem;
+      }
+      .segment { margin: 0 0 1.1em; }
+      .word { cursor: pointer; border-radius: 4px; padding: 0 1px; transition: background 80ms ease; }
+      .word:hover { text-decoration: underline; text-decoration-color: var(--muted); }
+      .word.active { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+      @media (max-width: 720px) {
+        body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+        .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
+      }
+    </style>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <h1>AI Transcriber</h1>
+      <p class="tagline">Spanish video &rarr; synced transcript</p>
+      <form class="upload" id="upload-form">
+        <input type="file" id="file-input" accept="video/*" required />
+        <button type="submit">Upload &amp; transcribe</button>
+      </form>
+      <ul class="video-list" id="video-list"></ul>
+    </aside>
+
+    <main class="stage">
+      <div class="empty" id="empty">Upload or pick a video to begin.</div>
+      <div id="player" hidden>
+        <div class="video-wrap">
+          <video id="video" controls preload="metadata"></video>
+          <div class="status-bar" id="status-bar"></div>
+        </div>
+        <div class="transcript" id="transcript"></div>
+      </div>
+    </main>
+
+    <script>
+      const api = {
+        async listVideos() {
+          const r = await fetch("/api/videos");
+          return r.ok ? r.json() : [];
+        },
+        async getVideo(id) {
+          const r = await fetch(`/api/videos/${id}`);
+          if (!r.ok) throw new Error("video not found");
+          return r.json();
+        },
+        async upload(file) {
+          const form = new FormData();
+          form.append("file", file);
+          const r = await fetch("/api/videos", { method: "POST", body: form });
+          if (!r.ok) throw new Error("upload failed");
+          return r.json();
+        },
+        async transcribe(id) {
+          await fetch(`/api/videos/${id}/transcribe`, { method: "POST" });
+        },
+        async getTranscript(id) {
+          const r = await fetch(`/api/videos/${id}/transcript`);
+          return r.ok ? r.json() : null;
+        },
+      };
+
+      const els = {
+        uploadForm: document.getElementById("upload-form"),
+        fileInput: document.getElementById("file-input"),
+        videoList: document.getElementById("video-list"),
+        empty: document.getElementById("empty"),
+        player: document.getElementById("player"),
+        video: document.getElementById("video"),
+        statusBar: document.getElementById("status-bar"),
+        transcript: document.getElementById("transcript"),
+      };
+
+      let currentId = null;
+      let words = []; // [{ start, end, el }] sorted by start
+      let activeIndex = -1;
+      let pollTimer = null;
+
+      function setStatus(text) {
+        els.statusBar.textContent = text;
+      }
+
+      function clearTranscript() {
+        els.transcript.innerHTML = "";
+        words = [];
+        activeIndex = -1;
+      }
+
+      async function refreshVideoList() {
+        const videos = await api.listVideos();
+        els.videoList.innerHTML = "";
+        for (const v of videos) {
+          const li = document.createElement("li");
+          li.classList.toggle("selected", v.id === currentId);
+          const name = document.createElement("div");
+          name.textContent = v.original_filename;
+          const status = document.createElement("div");
+          status.className = "status";
+          status.textContent = v.status;
+          li.append(name, status);
+          li.addEventListener("click", () => selectVideo(v.id));
+          els.videoList.appendChild(li);
+        }
+      }
+
+      async function selectVideo(id) {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        currentId = id;
+        els.empty.hidden = true;
+        els.player.hidden = false;
+        els.video.src = `/media/${id}`;
+        clearTranscript();
+        await refreshVideoList();
+        const video = await api.getVideo(id);
+        if (video.status === "transcribed") {
+          await loadTranscript(id);
+        } else if (video.status === "failed") {
+          setStatus("Transcription failed.");
+        } else {
+          await ensureTranscription(id, video.status);
+        }
+      }
+
+      async function ensureTranscription(id, status) {
+        if (status === "uploaded") {
+          await api.transcribe(id);
+        }
+        setStatus("Transcribing… (large videos can take several minutes)");
+        pollTimer = setInterval(async () => {
+          const v = await api.getVideo(id);
+          if (v.status === "transcribed") {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            await loadTranscript(id);
+            await refreshVideoList();
+          } else if (v.status === "failed") {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            setStatus("Transcription failed.");
+          }
+        }, 2000);
+      }
+
+      async function loadTranscript(id) {
+        const transcript = await api.getTranscript(id);
+        if (!transcript) {
+          setStatus("No transcript available yet.");
+          return;
+        }
+        renderTranscript(transcript);
+        const wordCount = words.length;
+        setStatus(`${transcript.language} · ${transcript.segments.length} segments · ${wordCount} words`);
+      }
+
+      function renderTranscript(transcript) {
+        clearTranscript();
+        for (const segment of transcript.segments) {
+          const p = document.createElement("p");
+          p.className = "segment";
+          if (segment.words.length === 0) {
+            p.textContent = segment.text;
+          } else {
+            for (const w of segment.words) {
+              const span = document.createElement("span");
+              span.className = "word";
+              span.textContent = w.w + " ";
+              span.addEventListener("click", () => {
+                els.video.currentTime = w.start;
+                els.video.play();
+              });
+              p.appendChild(span);
+              words.push({ start: w.start, end: w.end, el: span });
+            }
+          }
+          els.transcript.appendChild(p);
+        }
+        words.sort((a, b) => a.start - b.start);
+      }
+
+      function findActiveIndex(time) {
+        // Index of the last word whose start time is <= the current playback time.
+        let lo = 0;
+        let hi = words.length - 1;
+        let result = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (words[mid].start <= time) {
+            result = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        return result;
+      }
+
+      function onTimeUpdate() {
+        if (words.length === 0) return;
+        const index = findActiveIndex(els.video.currentTime);
+        if (index === activeIndex) return;
+        if (activeIndex >= 0 && words[activeIndex]) {
+          words[activeIndex].el.classList.remove("active");
+        }
+        activeIndex = index;
+        if (index >= 0) {
+          const el = words[index].el;
+          el.classList.add("active");
+          el.scrollIntoView({ block: "nearest" });
+        }
+      }
+
+      els.uploadForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const file = els.fileInput.files[0];
+        if (!file) return;
+        setStatus("Uploading…");
+        try {
+          const created = await api.upload(file);
+          els.uploadForm.reset();
+          await selectVideo(created.id);
+        } catch (err) {
+          setStatus(`Upload failed: ${err.message}`);
+        }
+      });
+
+      els.video.addEventListener("timeupdate", onTimeUpdate);
+
+      document.addEventListener("keydown", (event) => {
+        const tag = event.target.tagName;
+        if (["INPUT", "TEXTAREA", "BUTTON", "VIDEO"].includes(tag)) return;
+        if (event.code === "Space") {
+          event.preventDefault();
+          if (els.video.paused) els.video.play();
+          else els.video.pause();
+        }
+      });
+
+      refreshVideoList();
+    </script>
+  </body>
+</html>

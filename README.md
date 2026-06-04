@@ -11,9 +11,9 @@ APIs, no API keys, fully offline after the one-time model downloads.
 > **Status — in active development.** Implemented so far: the environment preflight
 > (`ai-transcriber-doctor`), video ingestion (upload → 16 kHz mono WAV → SQLite
 > metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
-> with GPU→CPU fallback), the transcription API (upload → transcribe → transcript JSON),
-> Range-enabled media streaming, and transcript export (SRT/VTT/TXT). Next: the synced
-> player/editor, then the Ollama auditor.
+> with GPU→CPU fallback), the transcription API, Range-enabled media streaming, transcript
+> export (SRT/VTT/TXT), and a **web player** with synced word highlighting + click-to-seek.
+> Next: inline editing + correction capture, then the Ollama auditor.
 
 ## Architecture
 
@@ -59,7 +59,11 @@ run as-is. The command exits non-zero if any check fails, so it can gate startup
 uv run uvicorn ai_transcriber.api:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Endpoints (upload → transcribe → read the transcript):
+Then open **http://127.0.0.1:8000/** in a browser for the player: upload a Spanish video,
+watch it transcribe, then play it with the active word highlighted in sync — click any
+word to jump there, and press Space to play/pause.
+
+Or drive the same API directly (this is what the page uses):
 
 ```bash
 # 1. Upload a Spanish video; returns JSON metadata including the new video_id

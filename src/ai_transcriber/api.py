@@ -22,6 +22,8 @@ from ai_transcriber.pipeline import TranscriptionService
 from ai_transcriber.storage import VideoRepository
 from ai_transcriber.transcripts import TranscriptStore
 
+_WEB_DIR = Path(__file__).parent / "web"
+
 
 def create_app(
     settings: Settings | None = None, *, transcriber: Transcriber | None = None
@@ -113,5 +115,13 @@ def create_app(
         if not source.exists():
             raise HTTPException(status_code=404, detail="media file is missing")
         return FileResponse(source)
+
+    @app.get("/api/videos")
+    def list_videos() -> list[Video]:
+        return repository.list_all()
+
+    @app.get("/", response_class=FileResponse)
+    def index() -> FileResponse:
+        return FileResponse(_WEB_DIR / "index.html", media_type="text/html")
 
     return app

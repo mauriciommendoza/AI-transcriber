@@ -207,3 +207,27 @@ def test_export_when_no_transcript_returns_404(client: TestClient, stub_extracti
 
     # Act / Assert
     assert client.get(f"/api/videos/{created['id']}/export").status_code == 404
+
+
+def test_list_videos_returns_uploaded_videos(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    first = client.post("/api/videos", files={"file": ("a.mp4", b"a", "video/mp4")}).json()
+    second = client.post("/api/videos", files={"file": ("b.mp4", b"b", "video/mp4")}).json()
+
+    # Act
+    listing = client.get("/api/videos")
+
+    # Assert
+    assert listing.status_code == 200
+    ids = {video["id"] for video in listing.json()}
+    assert {first["id"], second["id"]} <= ids
+
+
+def test_index_serves_the_player_page(client: TestClient) -> None:
+    # Act
+    response = client.get("/")
+
+    # Assert
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "AI Transcriber" in response.text

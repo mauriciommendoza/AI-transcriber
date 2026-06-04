@@ -22,3 +22,6 @@ wheels/
 
 # Local model caches
 /models/
+
+# Claude Code local tooling (preview launch config, local settings)
+.claude/
