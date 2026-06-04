@@ -356,7 +356,7 @@
           if (clickTimer) clearTimeout(clickTimer);
           clickTimer = setTimeout(() => {
             els.video.currentTime = word.start;
-            els.video.play();
+            els.video.pause();
           }, 200);
         });
         span.addEventListener("dblclick", (event) => {
