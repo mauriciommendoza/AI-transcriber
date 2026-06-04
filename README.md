@@ -54,6 +54,10 @@ on the system path. If they are missing, the transcriber automatically falls bac
 
 Everything is local and offline after the one-time model downloads.
 
+**One command (non-technical):** double-click **`run.bat`** (Windows) or run **`./run.sh`**
+(macOS/Linux) to sync deps, run the preflight, start the server, and open the browser.
+A step-by-step guide in Spanish is in **[`GUIA.md`](GUIA.md)**.
+
 ## Preflight check
 
 Before running on a new machine, verify it meets the requirements:
