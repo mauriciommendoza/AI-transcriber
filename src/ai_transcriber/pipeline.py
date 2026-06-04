@@ -6,9 +6,11 @@ import structlog
 
 from ai_transcriber.auditing import Auditor
 from ai_transcriber.interfaces import Transcriber
-from ai_transcriber.models import AuditResult, Transcript, VideoStatus
+from ai_transcriber.models import AuditResult, Summary, Transcript, VideoStatus
 from ai_transcriber.storage import VideoRepository
 from ai_transcriber.suggestions import SuggestionStore
+from ai_transcriber.summaries import SummaryStore
+from ai_transcriber.summarization import Summarizer
 from ai_transcriber.transcripts import TranscriptStore
 
 _logger = structlog.get_logger(__name__)
@@ -87,3 +89,29 @@ class AuditService:
         self._suggestion_store.save(result)
         self._repository.set_status(video_id, VideoStatus.AUDITED)
         return result
+
+
+class SummaryService:
+    """Generates a grounded summary for a stored transcript and persists it."""
+
+    def __init__(
+        self,
+        summarizer: Summarizer,
+        transcript_store: TranscriptStore,
+        summary_store: SummaryStore,
+        repository: VideoRepository,
+    ) -> None:
+        self._summarizer = summarizer
+        self._transcript_store = transcript_store
+        self._summary_store = summary_store
+        self._repository = repository
+
+    def summarize(self, video_id: str) -> Summary:
+        if self._repository.get(video_id) is None:
+            raise VideoNotFoundError(video_id)
+        transcript = self._transcript_store.load(video_id)
+        if transcript is None:
+            raise TranscriptNotFoundError(video_id)
+        summary = self._summarizer.summarize(transcript)
+        self._summary_store.save(summary)
+        return summary

@@ -124,3 +124,12 @@ class CorrectionRecord(BaseModel):
     word_probs: list[float]
     editor: str
     ts: dt.datetime
+
+
+class Summary(BaseModel):
+    """A detailed summary of a video, grounded strictly in its transcript."""
+
+    video_id: str
+    model: str
+    created_at: dt.datetime
+    text: str

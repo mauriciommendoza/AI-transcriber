@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
     ollama_temperature: float = 0.1
+    ollama_num_ctx: int = 8192
     audit_confidence_threshold: float = 0.5
 
     # Correction dataset
@@ -57,6 +58,10 @@ class Settings(BaseSettings):
     @property
     def suggestions_dir(self) -> Path:
         return self.data_dir / "suggestions"
+
+    @property
+    def summaries_dir(self) -> Path:
+        return self.data_dir / "summaries"
 
     @property
     def clips_dir(self) -> Path:

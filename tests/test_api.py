@@ -381,3 +381,42 @@ def test_delete_video_removes_it_from_the_list(client: TestClient, stub_extracti
 def test_delete_video_when_unknown_returns_404(client: TestClient) -> None:
     # Act / Assert
     assert client.delete("/api/videos/unknown-id").status_code == 404
+
+
+def test_summarize_returns_a_grounded_summary(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
+
+    # Act
+    response = client.post(f"/api/videos/{video_id}/summarize")
+
+    # Assert
+    assert response.status_code == 200
+    body = response.json()
+    assert body["video_id"] == video_id
+    assert body["text"]
+    assert client.get(f"/api/videos/{video_id}/summary").status_code == 200
+
+
+def test_summarize_when_no_transcript_returns_409(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    video_id = _upload(client)
+
+    # Act / Assert
+    assert client.post(f"/api/videos/{video_id}/summarize").status_code == 409
+
+
+def test_summarize_when_video_unknown_returns_404(client: TestClient) -> None:
+    # Act / Assert
+    assert client.post("/api/videos/unknown-id/summarize").status_code == 404
+
+
+def test_get_summary_when_none_returns_404(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    video_id = _upload(client)
+
+    # Act / Assert
+    assert client.get(f"/api/videos/{video_id}/summary").status_code == 404

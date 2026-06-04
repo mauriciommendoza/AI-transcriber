@@ -89,6 +89,9 @@
       .toolbar { display: flex; gap: 8px; margin-top: 10px; }
       .toolbar button { font-size: 0.78rem; padding: 6px 12px; }
       .status-bar { color: var(--muted); font-size: 0.8rem; margin-top: 8px; min-height: 1.2em; }
+      .summary { max-width: 70ch; margin: 16px auto 0; padding: 16px 20px; background: #f3f6f8; border: 1px solid var(--line); border-radius: 12px; }
+      .summary h3 { margin: 0 0 8px; font-size: 0.85rem; font-weight: 650; color: var(--accent); }
+      .summary p { margin: 0; white-space: pre-wrap; line-height: 1.6; font-size: 0.95rem; }
       .transcript {
         max-width: 70ch;
         margin: 0 auto;
@@ -139,6 +142,7 @@
           <div class="toolbar">
             <button id="transcribe-btn" class="ghost" hidden>Transcribe</button>
             <button id="audit-btn" class="ghost" hidden>Audit (LLM review)</button>
+            <button id="summary-btn" class="ghost" hidden>Summary</button>
           </div>
           <div class="status-bar" id="status-bar"></div>
           <div class="legend">
@@ -148,6 +152,7 @@
             <span>click a word to seek · double-click to edit</span>
           </div>
         </div>
+        <div id="summary" class="summary" hidden></div>
         <div class="transcript" id="transcript"></div>
       </div>
     </main>
@@ -193,6 +198,8 @@
         transcript: document.getElementById("transcript"),
         transcribeBtn: document.getElementById("transcribe-btn"),
         auditBtn: document.getElementById("audit-btn"),
+        summaryBtn: document.getElementById("summary-btn"),
+        summary: document.getElementById("summary"),
       };
 
       let currentId = null;
@@ -259,6 +266,8 @@
         els.empty.hidden = true;
         els.player.hidden = false;
         els.auditBtn.hidden = true;
+        els.summaryBtn.hidden = true;
+        els.summary.hidden = true;
         els.video.src = `/media/${id}`;
         clearTranscript();
         await refreshVideoList();
@@ -312,7 +321,9 @@
         }
         renderTranscript(transcript);
         await loadSuggestions(id);
+        await loadSummary(id);
         els.auditBtn.hidden = false;
+        els.summaryBtn.hidden = false;
         els.transcribeBtn.textContent = "Re-transcribe";
         const wordCount = words.length;
         setStatus(`${transcript.language} · ${transcript.segments.length} segments · ${wordCount} words`);
@@ -523,6 +534,42 @@
         }, 2000);
       }
 
+      function renderSummary(summary) {
+        els.summary.innerHTML = "";
+        const heading = document.createElement("h3");
+        heading.textContent = "Summary — grounded in the transcript";
+        const body = document.createElement("p");
+        body.textContent = summary.text;
+        els.summary.append(heading, body);
+        els.summary.hidden = false;
+      }
+
+      async function loadSummary(id) {
+        const response = await fetch(`/api/videos/${id}/summary`);
+        if (response.ok) renderSummary(await response.json());
+      }
+
+      async function runSummary(id) {
+        els.summaryBtn.disabled = true;
+        setStatus("Summarizing the transcript with the local LLM… (can take a minute)");
+        try {
+          const response = await fetch(`/api/videos/${id}/summarize`, { method: "POST" });
+          if (!response.ok) {
+            setStatus(
+              response.status === 409
+                ? "Transcribe the video before summarizing."
+                : "Summary failed — is Ollama running?",
+            );
+          } else {
+            renderSummary(await response.json());
+            setStatus("Summary ready.");
+          }
+        } catch (error) {
+          setStatus(`Summary failed: ${error.message}`);
+        }
+        els.summaryBtn.disabled = false;
+      }
+
       function findActiveIndex(time) {
         // Index of the last word whose start time is <= the current playback time.
         let lo = 0;
@@ -575,6 +622,10 @@
 
       els.auditBtn.addEventListener("click", () => {
         if (currentId) runAudit(currentId);
+      });
+
+      els.summaryBtn.addEventListener("click", () => {
+        if (currentId) runSummary(currentId);
       });
 
       els.video.addEventListener("timeupdate", onTimeUpdate);

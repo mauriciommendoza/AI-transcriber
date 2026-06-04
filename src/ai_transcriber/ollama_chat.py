@@ -17,24 +17,33 @@ class OllamaChatModel:
     """
 
     def __init__(
-        self, host: str, model: str, *, temperature: float, timeout: float = 120.0
+        self,
+        host: str,
+        model: str,
+        *,
+        temperature: float,
+        num_ctx: int = 8192,
+        response_format: str | None = "json",
+        timeout: float = 120.0,
     ) -> None:
         self._host = host.rstrip("/")
         self._model = model
         self._temperature = temperature
+        self._num_ctx = num_ctx
+        self._response_format = response_format
         self._timeout = timeout
 
     def complete(self, prompt: str) -> str:
-        body = json.dumps(
-            {
-                "model": self._model,
-                "prompt": prompt,
-                "stream": False,
-                "format": "json",
-                "keep_alive": 0,
-                "options": {"temperature": self._temperature},
-            }
-        ).encode("utf-8")
+        payload: dict[str, object] = {
+            "model": self._model,
+            "prompt": prompt,
+            "stream": False,
+            "keep_alive": 0,
+            "options": {"temperature": self._temperature, "num_ctx": self._num_ctx},
+        }
+        if self._response_format is not None:
+            payload["format"] = self._response_format
+        body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             f"{self._host}/api/generate",
             data=body,

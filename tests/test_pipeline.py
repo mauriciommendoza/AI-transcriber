@@ -8,12 +8,15 @@ from ai_transcriber.auditing import Auditor
 from ai_transcriber.models import AsrInfo, Segment, Transcript, Video, VideoStatus, Word
 from ai_transcriber.pipeline import (
     AuditService,
+    SummaryService,
     TranscriptionService,
     TranscriptNotFoundError,
     VideoNotFoundError,
 )
 from ai_transcriber.storage import VideoRepository
 from ai_transcriber.suggestions import SuggestionStore
+from ai_transcriber.summaries import SummaryStore
+from ai_transcriber.summarization import Summarizer
 from ai_transcriber.transcripts import TranscriptStore
 
 
@@ -203,3 +206,42 @@ def test_audit_when_llm_fails_marks_failed_and_reraises(tmp_path: Path) -> None:
     fetched = repository.get("vid1")
     assert fetched is not None
     assert fetched.status is VideoStatus.FAILED
+
+
+# --- SummaryService ----------------------------------------------------------
+
+
+def _summary_service(
+    tmp_path: Path, chat: _FakeChat
+) -> tuple[SummaryService, VideoRepository, TranscriptStore]:
+    repository = VideoRepository(tmp_path / "db.sqlite")
+    repository.initialize()
+    transcript_store = TranscriptStore(tmp_path / "transcripts")
+    summary_store = SummaryStore(tmp_path / "summaries")
+    summarizer = Summarizer(chat, model_name="qwen2.5")
+    service = SummaryService(summarizer, transcript_store, summary_store, repository)
+    return service, repository, transcript_store
+
+
+def test_summarize_saves_and_returns(tmp_path: Path) -> None:
+    # Arrange
+    service, repository, transcript_store = _summary_service(tmp_path, _FakeChat("Resumen."))
+    repository.add(_video("vid1"))
+    transcript_store.save(_transcript_with_low_confidence("vid1"))
+
+    # Act
+    summary = service.summarize("vid1")
+
+    # Assert
+    assert summary.text == "Resumen."
+    assert SummaryStore(tmp_path / "summaries").load("vid1") is not None
+
+
+def test_summarize_when_no_transcript_raises(tmp_path: Path) -> None:
+    # Arrange
+    service, repository, _ = _summary_service(tmp_path, _FakeChat("x"))
+    repository.add(_video("vid1"))
+
+    # Act / Assert
+    with pytest.raises(TranscriptNotFoundError):
+        service.summarize("vid1")

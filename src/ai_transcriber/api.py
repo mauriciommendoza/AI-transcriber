@@ -21,11 +21,13 @@ from ai_transcriber.export import (
 )
 from ai_transcriber.ingestion import IngestionService, new_video_id
 from ai_transcriber.interfaces import ChatModel, Transcriber
-from ai_transcriber.models import AuditResult, Transcript, Video, VideoStatus
-from ai_transcriber.ollama_chat import OllamaChatModel
-from ai_transcriber.pipeline import AuditService, TranscriptionService
+from ai_transcriber.models import AuditResult, Summary, Transcript, Video, VideoStatus
+from ai_transcriber.ollama_chat import OllamaChatModel, OllamaError
+from ai_transcriber.pipeline import AuditService, SummaryService, TranscriptionService
 from ai_transcriber.storage import VideoRepository
 from ai_transcriber.suggestions import SuggestionStore
+from ai_transcriber.summaries import SummaryStore
+from ai_transcriber.summarization import Summarizer
 from ai_transcriber.transcripts import TranscriptStore
 
 _WEB_DIR = Path(__file__).parent / "web"
@@ -55,6 +57,7 @@ def create_app(
         active_settings.audio_dir,
         active_settings.transcripts_dir,
         active_settings.suggestions_dir,
+        active_settings.summaries_dir,
         active_settings.clips_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
@@ -65,17 +68,30 @@ def create_app(
     engine = transcriber if transcriber is not None else FasterWhisperTranscriber(active_settings)
     transcription = TranscriptionService(engine, transcript_store, repository)
 
-    chat = (
+    audit_chat = (
         chat_model
         if chat_model is not None
         else OllamaChatModel(
             active_settings.ollama_host,
             active_settings.ollama_model,
             temperature=active_settings.ollama_temperature,
+            num_ctx=active_settings.ollama_num_ctx,
+            response_format="json",
+        )
+    )
+    summary_chat = (
+        chat_model
+        if chat_model is not None
+        else OllamaChatModel(
+            active_settings.ollama_host,
+            active_settings.ollama_model,
+            temperature=active_settings.ollama_temperature,
+            num_ctx=active_settings.ollama_num_ctx,
+            response_format=None,
         )
     )
     auditor = Auditor(
-        chat,
+        audit_chat,
         model_name=active_settings.ollama_model,
         temperature=active_settings.ollama_temperature,
         threshold=active_settings.audit_confidence_threshold,
@@ -85,6 +101,9 @@ def create_app(
     corrections = CorrectionService(
         correction_store, active_settings.clips_dir, active_settings.editor
     )
+    summary_store = SummaryStore(active_settings.summaries_dir)
+    summarizer = Summarizer(summary_chat, model_name=active_settings.ollama_model)
+    summaries = SummaryService(summarizer, transcript_store, summary_store, repository)
 
     app = FastAPI(title="AI Transcriber")
 
@@ -193,6 +212,26 @@ def create_app(
         if result is None:
             raise HTTPException(status_code=404, detail="no suggestions found")
         return result
+
+    @app.post("/api/videos/{video_id}/summarize")
+    def summarize_video(video_id: str) -> Summary:
+        video = repository.get(video_id)
+        if video is None:
+            raise HTTPException(status_code=404, detail="video not found")
+        if transcript_store.load(video_id) is None:
+            raise HTTPException(status_code=409, detail="video has no transcript yet")
+        engine.unload()  # free the ASR model's VRAM before the LLM runs
+        try:
+            return summaries.summarize(video_id)
+        except OllamaError as exc:
+            raise HTTPException(status_code=502, detail=f"summary failed: {exc}") from exc
+
+    @app.get("/api/videos/{video_id}/summary")
+    def get_summary(video_id: str) -> Summary:
+        summary = summary_store.load(video_id)
+        if summary is None:
+            raise HTTPException(status_code=404, detail="no summary found")
+        return summary
 
     @app.get("/api/videos/{video_id}/export")
     def export_transcript(video_id: str, fmt: str = "srt") -> PlainTextResponse:

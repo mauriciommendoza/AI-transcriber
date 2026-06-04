@@ -10,7 +10,8 @@ APIs, no API keys, fully offline after the one-time model downloads.
 
 > **Status — feature-complete.** The full pipeline works end to end: ingest → transcribe
 > (faster-whisper, word timestamps + confidence) → audit (Ollama, low-confidence spans) →
-> in-browser player/editor (synced highlight, inline edits, accept/reject suggestions) →
+> in-browser player/editor (synced highlight, inline edits, accept/reject suggestions,
+> transcript-grounded summaries) →
 > correction capture to `data/corrections.jsonl` as (audio, corrected-text) training pairs.
 > Out of scope for now: the LoRA/GGUF training pipeline (this build only *collects* the
 > dataset), speaker diarization, auth, and any non-Spanish language.
@@ -84,6 +85,7 @@ watch it transcribe, then play it with the active word highlighted in sync — c
 word to jump there, and press Space to play/pause. Double-click a word to correct it
 (saved automatically); low-confidence words are underlined amber, edited words turn green.
 After an audit, suggested corrections appear as badges you can accept (✓) or reject (✗).
+The **Summary** button produces a detailed summary grounded only in the transcript.
 
 Or drive the same API directly (this is what the page uses):
 
@@ -109,6 +111,10 @@ curl http://127.0.0.1:8000/api/videos/<video_id>/suggestions
 
 # 7. Download the correction dataset (one JSONL training pair per accepted edit)
 curl http://127.0.0.1:8000/api/dataset.jsonl
+
+# 8. (Optional) Generate a detailed summary grounded ONLY in the transcript
+curl -X POST http://127.0.0.1:8000/api/videos/<video_id>/summarize
+curl http://127.0.0.1:8000/api/videos/<video_id>/summary
 ```
 
 The auditor runs Ollama with `keep_alive=0` and the ASR model is released from VRAM
@@ -133,7 +139,8 @@ All settings are overridable via `AIT_`-prefixed environment variables (or a
 | `AIT_WHISPER_DEVICE` | `auto` | ASR device: `auto` (GPU→CPU), `cuda`, or `cpu` |
 | `AIT_LANGUAGE` | `es` | Forced transcription language |
 | `AIT_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
-| `AIT_OLLAMA_MODEL` | `qwen2.5:7b-instruct` | Auditor model |
+| `AIT_OLLAMA_MODEL` | `qwen2.5:7b-instruct` | Auditor + summary model |
+| `AIT_OLLAMA_NUM_CTX` | `8192` | LLM context window (fits longer transcripts for summaries) |
 | `AIT_RECOMMENDED_VRAM_GB` | `6.0` | Preflight VRAM warning threshold |
 | `AIT_EDITOR` | `local` | Name recorded as the editor in correction records |
 
