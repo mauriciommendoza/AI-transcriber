@@ -67,3 +67,37 @@ class Transcript(BaseModel):
     asr: AsrInfo
     created_at: dt.datetime
     segments: list[Segment]
+
+
+class SuggestionStatus(enum.StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+class Suggestion(BaseModel):
+    """A span-scoped correction the auditor proposes for low-confidence words.
+
+    `word_range` is an inclusive ``[start, end]`` index range into the segment's words.
+    """
+
+    segment_id: int
+    word_range: tuple[int, int]
+    original: str
+    suggested: str
+    reason: str
+    min_word_prob: float
+    status: SuggestionStatus = SuggestionStatus.PENDING
+
+
+class AuditorInfo(BaseModel):
+    model: str
+    temperature: float
+
+
+class AuditResult(BaseModel):
+    """All auditor suggestions for one video (kept separate from the transcript)."""
+
+    video_id: str
+    auditor: AuditorInfo
+    suggestions: list[Suggestion]

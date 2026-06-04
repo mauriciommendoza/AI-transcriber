@@ -14,3 +14,13 @@ class Transcriber(Protocol):
     """
 
     def transcribe(self, audio_path: Path, *, video_id: str, source_path: str) -> Transcript: ...
+
+
+class ChatModel(Protocol):
+    """Completes a text prompt with a local LLM and returns the raw response.
+
+    Implementations (e.g. Ollama) live behind this seam so the auditor LLM can be
+    swapped without touching the audit logic.
+    """
+
+    def complete(self, prompt: str) -> str: ...

@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # Auditor (Stage 2 -- Ollama)
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
+    ollama_temperature: float = 0.1
+    audit_confidence_threshold: float = 0.5
 
     # Web server
     host: str = "127.0.0.1"
@@ -48,6 +50,10 @@ class Settings(BaseSettings):
     @property
     def transcripts_dir(self) -> Path:
         return self.data_dir / "transcripts"
+
+    @property
+    def suggestions_dir(self) -> Path:
+        return self.data_dir / "suggestions"
 
     @property
     def db_path(self) -> Path:
