@@ -13,9 +13,9 @@ APIs, no API keys, fully offline after the one-time model downloads.
 > metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
 > with GPU→CPU fallback), the transcription API, Range-enabled media streaming, transcript
 > export (SRT/VTT/TXT), a **web player** with synced word highlighting + click-to-seek,
-> the **Ollama auditor**, and a full **in-browser editor** (inline word editing + accept/
-> reject auditor suggestions, with confidence/edited flags). Next: correction capture —
-> the fine-tuning dataset.
+> the **Ollama auditor**, a full **in-browser editor**, and **correction capture** — every
+> accepted edit is logged to `data/corrections.jsonl` as an (audio, corrected-text) pair.
+> Next: end-to-end smoke + hand-off docs.
 
 ## Architecture
 
@@ -88,6 +88,9 @@ curl "http://127.0.0.1:8000/api/videos/<video_id>/export?fmt=srt"
 # 6. (Optional) Audit low-confidence words with the local LLM, then read suggestions
 curl -X POST http://127.0.0.1:8000/api/videos/<video_id>/audit
 curl http://127.0.0.1:8000/api/videos/<video_id>/suggestions
+
+# 7. Download the correction dataset (one JSONL training pair per accepted edit)
+curl http://127.0.0.1:8000/api/dataset.jsonl
 ```
 
 The auditor runs Ollama with `keep_alive=0` and the ASR model is released from VRAM
@@ -114,6 +117,7 @@ All settings are overridable via `AIT_`-prefixed environment variables (or a
 | `AIT_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
 | `AIT_OLLAMA_MODEL` | `qwen2.5:7b-instruct` | Auditor model |
 | `AIT_RECOMMENDED_VRAM_GB` | `6.0` | Preflight VRAM warning threshold |
+| `AIT_EDITOR` | `local` | Name recorded as the editor in correction records |
 
 ## Project layout
 

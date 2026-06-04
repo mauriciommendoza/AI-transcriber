@@ -65,3 +65,36 @@ def duration_from_frames(frames: int, framerate: int) -> float:
     if framerate <= 0:
         raise ValueError(f"framerate must be positive, got {framerate}")
     return frames / framerate
+
+
+def cut_wav_clip(source: Path, dest: Path, *, start: float, end: float) -> None:
+    """Write the ``[start, end]`` span of `source` to `dest` as 16 kHz mono PCM WAV."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    duration = max(end - start, 0.0)
+    command = [
+        ffmpeg_executable(),
+        "-nostdin",
+        "-ss",
+        f"{start:.3f}",
+        "-i",
+        str(source),
+        "-t",
+        f"{duration:.3f}",
+        "-ac",
+        "1",
+        "-ar",
+        str(DEFAULT_SAMPLE_RATE),
+        "-acodec",
+        "pcm_s16le",
+        "-f",
+        "wav",
+        str(dest),
+        "-y",
+    ]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+    except OSError as exc:
+        raise AudioExtractionError(f"could not launch ffmpeg: {exc}") from exc
+    if result.returncode != 0:
+        tail = " / ".join(result.stderr.strip().splitlines()[-3:])
+        raise AudioExtractionError(f"ffmpeg clip failed with {result.returncode}: {tail}")

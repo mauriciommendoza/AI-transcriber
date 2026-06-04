@@ -71,7 +71,9 @@ def test_new_video_id_returns_unique_values() -> None:
 
 
 @pytest.fixture
-def client(tmp_path: Path) -> Iterator[TestClient]:
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # No real audio in endpoint tests, so skip the ffmpeg clip cut on each edit.
+    monkeypatch.setattr("ai_transcriber.corrections.cut_wav_clip", lambda *args, **kwargs: None)
     settings = Settings(data_dir=tmp_path / "data")
     app = create_app(settings, transcriber=_FakeTranscriber(), chat_model=_FakeChat())
     with TestClient(app) as test_client:
@@ -214,6 +216,29 @@ def test_edit_word_when_index_out_of_range_returns_404(
         client.patch(f"/api/videos/{video_id}/segments/0/words/99", json={"text": "x"}).status_code
         == 404
     )
+
+
+def test_edit_word_appends_to_dataset(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
+    client.patch(f"/api/videos/{video_id}/segments/0/words/0", json={"text": "ola"})
+
+    # Act
+    dataset = client.get("/api/dataset.jsonl")
+
+    # Assert
+    assert dataset.status_code == 200
+    assert "ola mundo" in dataset.text
+
+
+def test_dataset_is_empty_before_any_edit(client: TestClient) -> None:
+    # Act
+    dataset = client.get("/api/dataset.jsonl")
+
+    # Assert
+    assert dataset.status_code == 200
+    assert dataset.text.strip() == ""
 
 
 def test_audit_runs_and_makes_suggestions_available(

@@ -4,13 +4,14 @@ import shutil
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel
 
 from ai_transcriber.asr import FasterWhisperTranscriber
 from ai_transcriber.audio import AudioExtractionError
 from ai_transcriber.auditing import Auditor
 from ai_transcriber.config import Settings, get_settings
+from ai_transcriber.corrections import CorrectionService, CorrectionStore
 from ai_transcriber.editing import WordEditError, apply_word_edit
 from ai_transcriber.export import (
     SUPPORTED_FORMATS,
@@ -54,6 +55,7 @@ def create_app(
         active_settings.audio_dir,
         active_settings.transcripts_dir,
         active_settings.suggestions_dir,
+        active_settings.clips_dir,
     ):
         directory.mkdir(parents=True, exist_ok=True)
 
@@ -79,6 +81,10 @@ def create_app(
         threshold=active_settings.audit_confidence_threshold,
     )
     audit = AuditService(auditor, transcript_store, suggestion_store, repository)
+    correction_store = CorrectionStore(active_settings.corrections_path)
+    corrections = CorrectionService(
+        correction_store, active_settings.clips_dir, active_settings.editor
+    )
 
     app = FastAPI(title="AI Transcriber")
 
@@ -131,14 +137,24 @@ def create_app(
     def edit_word(
         video_id: str, segment_id: int, word_index: int, edit: WordEditRequest
     ) -> Transcript:
+        video = repository.get(video_id)
+        if video is None:
+            raise HTTPException(status_code=404, detail="video not found")
         transcript = transcript_store.load(video_id)
         if transcript is None:
             raise HTTPException(status_code=404, detail="transcript not found")
         try:
-            updated, _ = apply_word_edit(transcript, segment_id, word_index, edit.text)
+            updated, original = apply_word_edit(transcript, segment_id, word_index, edit.text)
         except WordEditError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         transcript_store.save(updated)
+        corrections.record_word_edit(
+            video=video,
+            transcript=updated,
+            segment_id=segment_id,
+            word_index=word_index,
+            original_word=original,
+        )
         return updated
 
     @app.post("/api/videos/{video_id}/audit", status_code=202)
@@ -184,6 +200,13 @@ def create_app(
         if not source.exists():
             raise HTTPException(status_code=404, detail="media file is missing")
         return FileResponse(source)
+
+    @app.get("/api/dataset.jsonl")
+    def download_dataset() -> Response:
+        path = correction_store.path
+        if not path.exists():
+            return PlainTextResponse("", media_type="application/x-ndjson")
+        return FileResponse(path, media_type="application/x-ndjson", filename="dataset.jsonl")
 
     @app.get("/", response_class=FileResponse)
     def index() -> FileResponse:

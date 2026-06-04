@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     ollama_temperature: float = 0.1
     audit_confidence_threshold: float = 0.5
 
+    # Correction dataset
+    editor: str = "local"
+
     # Web server
     host: str = "127.0.0.1"
     port: int = 8000
@@ -54,6 +57,14 @@ class Settings(BaseSettings):
     @property
     def suggestions_dir(self) -> Path:
         return self.data_dir / "suggestions"
+
+    @property
+    def clips_dir(self) -> Path:
+        return self.data_dir / "clips"
+
+    @property
+    def corrections_path(self) -> Path:
+        return self.data_dir / "corrections.jsonl"
 
     @property
     def db_path(self) -> Path:

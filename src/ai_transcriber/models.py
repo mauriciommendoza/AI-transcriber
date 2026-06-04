@@ -102,3 +102,25 @@ class AuditResult(BaseModel):
     video_id: str
     auditor: AuditorInfo
     suggestions: list[Suggestion]
+
+
+class CorrectionRecord(BaseModel):
+    """One accepted human correction.
+
+    Carries the audio span (and a cut clip) plus original/corrected text so an
+    ``(audio, corrected_text)`` fine-tuning pair is reconstructable later.
+    """
+
+    edit_id: str
+    video_id: str
+    audio_start: float
+    audio_end: float
+    audio_clip: str
+    original_text: str
+    corrected_text: str
+    edit_type: str
+    source: str
+    origin: str
+    word_probs: list[float]
+    editor: str
+    ts: dt.datetime

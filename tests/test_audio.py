@@ -7,6 +7,7 @@ import pytest
 
 from ai_transcriber.audio import (
     AudioExtractionError,
+    cut_wav_clip,
     duration_from_frames,
     extract_wav,
     probe_duration_seconds,
@@ -95,3 +96,19 @@ def test_extract_wav_when_source_missing_raises(tmp_path: Path) -> None:
     # Act / Assert
     with pytest.raises(AudioExtractionError):
         extract_wav(tmp_path / "does-not-exist.mp4", tmp_path / "out.wav")
+
+
+def test_cut_wav_clip_extracts_requested_span(tmp_path: Path) -> None:
+    # Arrange
+    source = tmp_path / "source.m4a"
+    _synthesize_audio_source(source, duration=2)
+    full = tmp_path / "full.wav"
+    extract_wav(source, full)
+    clip = tmp_path / "clip.wav"
+
+    # Act
+    cut_wav_clip(full, clip, start=0.5, end=1.5)
+
+    # Assert
+    assert clip.exists()
+    assert probe_duration_seconds(clip) == pytest.approx(1.0, abs=0.2)
