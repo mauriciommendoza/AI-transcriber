@@ -45,6 +45,10 @@ class Settings(BaseSettings):
         return self.data_dir / "audio"
 
     @property
+    def transcripts_dir(self) -> Path:
+        return self.data_dir / "transcripts"
+
+    @property
     def db_path(self) -> Path:
         return self.data_dir / "ai_transcriber.sqlite"
 
