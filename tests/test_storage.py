@@ -56,3 +56,17 @@ def test_list_all_orders_by_created_at_descending(tmp_path: Path) -> None:
 
     # Assert
     assert [video.id for video in listed] == ["newer", "older"]
+
+
+def test_set_status_updates_persisted_status(tmp_path: Path) -> None:
+    # Arrange
+    repository = _repository(tmp_path)
+    repository.add(_video("abc", dt.datetime(2026, 6, 3, tzinfo=dt.UTC)))
+
+    # Act
+    repository.set_status("abc", VideoStatus.TRANSCRIBED)
+
+    # Assert
+    fetched = repository.get("abc")
+    assert fetched is not None
+    assert fetched.status is VideoStatus.TRANSCRIBED

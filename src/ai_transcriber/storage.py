@@ -67,6 +67,13 @@ class VideoRepository:
             rows = connection.execute("SELECT * FROM videos ORDER BY created_at DESC").fetchall()
         return [_row_to_video(row) for row in rows]
 
+    def set_status(self, video_id: str, status: VideoStatus) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute(
+                "UPDATE videos SET status = ? WHERE id = ?", (status.value, video_id)
+            )
+            connection.commit()
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self._db_path)
         connection.row_factory = sqlite3.Row

@@ -1,29 +1,44 @@
-"""FastAPI application: video ingestion endpoints."""
+"""FastAPI application: ingestion, transcription, and transcript endpoints."""
 
 import shutil
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
 
+from ai_transcriber.asr import FasterWhisperTranscriber
 from ai_transcriber.audio import AudioExtractionError
 from ai_transcriber.config import Settings, get_settings
 from ai_transcriber.ingestion import IngestionService, new_video_id
-from ai_transcriber.models import Video
+from ai_transcriber.interfaces import Transcriber
+from ai_transcriber.models import Transcript, Video, VideoStatus
+from ai_transcriber.pipeline import TranscriptionService
 from ai_transcriber.storage import VideoRepository
+from ai_transcriber.transcripts import TranscriptStore
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the FastAPI app, wiring storage + ingestion against `settings`.
+def create_app(
+    settings: Settings | None = None, *, transcriber: Transcriber | None = None
+) -> FastAPI:
+    """Build the FastAPI app, wiring ingestion + transcription against `settings`.
 
     Used as the uvicorn factory (``uvicorn ai_transcriber.api:create_app --factory``)
-    and in tests, where a temp-directory ``Settings`` keeps each run isolated.
+    and in tests, where a temp-directory ``Settings`` and an injected fake
+    ``Transcriber`` keep each run isolated and fast.
     """
     active_settings = settings or get_settings()
     repository = VideoRepository(active_settings.db_path)
     repository.initialize()
-    active_settings.videos_dir.mkdir(parents=True, exist_ok=True)
-    active_settings.audio_dir.mkdir(parents=True, exist_ok=True)
-    service = IngestionService(active_settings, repository)
+    for directory in (
+        active_settings.videos_dir,
+        active_settings.audio_dir,
+        active_settings.transcripts_dir,
+    ):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    ingestion = IngestionService(active_settings, repository)
+    store = TranscriptStore(active_settings.transcripts_dir)
+    engine = transcriber if transcriber is not None else FasterWhisperTranscriber(active_settings)
+    transcription = TranscriptionService(engine, store, repository)
 
     app = FastAPI(title="AI Transcriber")
 
@@ -37,7 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with source_path.open("wb") as destination:
             shutil.copyfileobj(file.file, destination)
         try:
-            return service.ingest(
+            return ingestion.ingest(
                 video_id=video_id,
                 original_filename=file.filename,
                 source_path=source_path,
@@ -51,5 +66,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if video is None:
             raise HTTPException(status_code=404, detail="video not found")
         return video
+
+    @app.post("/api/videos/{video_id}/transcribe", status_code=202)
+    def transcribe_video(video_id: str, background: BackgroundTasks) -> Video:
+        video = repository.get(video_id)
+        if video is None:
+            raise HTTPException(status_code=404, detail="video not found")
+        repository.set_status(video_id, VideoStatus.TRANSCRIBING)
+        background.add_task(transcription.transcribe, video_id)
+        return video.model_copy(update={"status": VideoStatus.TRANSCRIBING})
+
+    @app.get("/api/videos/{video_id}/transcript")
+    def get_transcript(video_id: str) -> Transcript:
+        transcript = store.load(video_id)
+        if transcript is None:
+            raise HTTPException(status_code=404, detail="transcript not found")
+        return transcript
 
     return app

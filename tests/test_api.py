@@ -1,3 +1,4 @@
+import datetime as dt
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,6 +11,23 @@ from ai_transcriber.api import create_app
 from ai_transcriber.audio import AudioExtractionError
 from ai_transcriber.config import Settings
 from ai_transcriber.ingestion import new_video_id
+from ai_transcriber.models import AsrInfo, Transcript
+
+
+class _FakeTranscriber:
+    """A fast, deterministic Transcriber so endpoint tests never load a real model."""
+
+    def transcribe(self, audio_path: Path, *, video_id: str, source_path: str) -> Transcript:
+        return Transcript(
+            video_id=video_id,
+            source_path=source_path,
+            duration_s=1.0,
+            language="es",
+            asr=AsrInfo(engine="fake", model="fake", compute_type="int8", device="cpu"),
+            created_at=dt.datetime(2026, 6, 3, tzinfo=dt.UTC),
+            segments=[],
+        )
+
 
 # --- 🟢 Unit: new_video_id ---------------------------------------------------
 
@@ -24,13 +42,13 @@ def test_new_video_id_returns_unique_values() -> None:
     assert new_video_id() != new_video_id()
 
 
-# --- 🟡 Integration: ingestion endpoints (real app + SQLite, ffmpeg mocked) --
+# --- 🟡 Integration: API endpoints (real app + SQLite, ffmpeg + ASR faked) ---
 
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(data_dir=tmp_path / "data")
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_app(settings, transcriber=_FakeTranscriber())) as test_client:
         yield test_client
 
 
@@ -88,3 +106,37 @@ def test_upload_video_when_extraction_fails_returns_422(
 def test_get_video_when_id_unknown_returns_404(client: TestClient) -> None:
     # Act / Assert
     assert client.get("/api/videos/unknown-id").status_code == 404
+
+
+def test_transcribe_runs_and_makes_transcript_available(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
+    video_id = created["id"]
+
+    # Act — POST returns 202 immediately; TestClient runs the background task before returning
+    accepted = client.post(f"/api/videos/{video_id}/transcribe")
+
+    # Assert
+    assert accepted.status_code == 202
+    assert accepted.json()["status"] == "transcribing"
+    assert client.get(f"/api/videos/{video_id}").json()["status"] == "transcribed"
+    transcript = client.get(f"/api/videos/{video_id}/transcript")
+    assert transcript.status_code == 200
+    assert transcript.json()["video_id"] == video_id
+
+
+def test_transcribe_when_video_unknown_returns_404(client: TestClient) -> None:
+    # Act / Assert
+    assert client.post("/api/videos/unknown-id/transcribe").status_code == 404
+
+
+def test_get_transcript_before_transcription_returns_404(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    created = client.post("/api/videos", files={"file": ("clip.mp4", b"fake", "video/mp4")}).json()
+
+    # Act / Assert
+    assert client.get(f"/api/videos/{created['id']}/transcript").status_code == 404
