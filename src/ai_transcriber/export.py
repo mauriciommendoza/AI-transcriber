@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from ai_transcriber.models import Transcript
+from ai_transcriber.models import Segment, Transcript
 
 
 class UnsupportedFormatError(ValueError):
@@ -18,8 +18,20 @@ def _format_timestamp(seconds: float, *, decimal: str) -> str:
     return f"{hours:02d}:{minutes:02d}:{secs:02d}{decimal}{millis:03d}"
 
 
+def _segment_text(segment: Segment) -> str:
+    """Current text of a segment, rebuilt from its (possibly edited) words.
+
+    Word edits update ``word.w`` but not the original ASR ``segment.text``, so exports
+    derive the text from the words to reflect corrections; word-less segments (e.g. VAD
+    gaps) fall back to ``segment.text``.
+    """
+    if segment.words:
+        return " ".join(word.w for word in segment.words)
+    return segment.text
+
+
 def to_txt(transcript: Transcript) -> str:
-    return "\n".join(segment.text for segment in transcript.segments) + "\n"
+    return "\n".join(_segment_text(segment) for segment in transcript.segments) + "\n"
 
 
 def to_srt(transcript: Transcript) -> str:
@@ -27,7 +39,7 @@ def to_srt(transcript: Transcript) -> str:
     for index, segment in enumerate(transcript.segments, start=1):
         start = _format_timestamp(segment.start, decimal=",")
         end = _format_timestamp(segment.end, decimal=",")
-        blocks.append(f"{index}\n{start} --> {end}\n{segment.text}\n")
+        blocks.append(f"{index}\n{start} --> {end}\n{_segment_text(segment)}\n")
     return "\n".join(blocks)
 
 
@@ -36,7 +48,7 @@ def to_vtt(transcript: Transcript) -> str:
     for segment in transcript.segments:
         start = _format_timestamp(segment.start, decimal=".")
         end = _format_timestamp(segment.end, decimal=".")
-        cues.append(f"{start} --> {end}\n{segment.text}\n")
+        cues.append(f"{start} --> {end}\n{_segment_text(segment)}\n")
     return "\n".join(cues)
 
 
