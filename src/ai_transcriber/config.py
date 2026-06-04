@@ -36,6 +36,18 @@ class Settings(BaseSettings):
     # large-v3 at int8_float16 needs roughly 2 GB; 6 GB leaves headroom for activations.
     recommended_vram_gb: float = 6.0
 
+    @property
+    def videos_dir(self) -> Path:
+        return self.data_dir / "videos"
+
+    @property
+    def audio_dir(self) -> Path:
+        return self.data_dir / "audio"
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "ai_transcriber.sqlite"
+
 
 @lru_cache
 def get_settings() -> Settings:

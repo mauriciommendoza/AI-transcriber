@@ -8,6 +8,11 @@ data for later fine-tuning.
 **Spanish in, Spanish text out.** Runs entirely on a local NVIDIA GPU — no paid
 APIs, no API keys, fully offline after the one-time model downloads.
 
+> **Status — in active development.** Implemented so far: the environment preflight
+> (`ai-transcriber-doctor`) and video ingestion (upload → 16 kHz mono WAV → SQLite
+> metadata). Next: the faster-whisper transcriber, the Ollama auditor, and the
+> synced player/editor.
+
 ## Architecture
 
 A two-stage pipeline (the stages never sit in VRAM at the same time):
@@ -17,11 +22,17 @@ A two-stage pipeline (the stages never sit in VRAM at the same time):
 2. **Auditor (LLM via Ollama)** — reviews only the low-confidence words and
    proposes targeted, span-scoped corrections. It suggests; the human disposes.
 
+A FastAPI backend serves a single hand-built HTML/JS page (the player/editor).
+
 ## Requirements
 
 - Python 3.12 (managed by [uv](https://docs.astral.sh/uv/))
 - A local NVIDIA GPU with CUDA for GPU transcription (CPU fallback supported)
-- [Ollama](https://ollama.com/) for the auditor stage
+- [Ollama](https://ollama.com/) for the auditor stage, with a Spanish-capable model
+  pulled: `ollama pull qwen2.5:7b-instruct`
+
+ffmpeg is **not** required system-wide — a static binary ships with the
+`imageio-ffmpeg` dependency.
 
 ## Preflight check
 
@@ -35,8 +46,55 @@ It checks Python, GPU/VRAM, CUDA, ffmpeg, and Ollama (server + required model),
 printing `OK` / `WARN` / `FAIL` per component. A `WARN` means a degraded fallback
 exists (e.g. no GPU falls back to CPU transcription); a `FAIL` means the app cannot
 run as-is. The command exits non-zero if any check fails, so it can gate startup.
-Defaults are overridable via `AIT_`-prefixed environment variables (e.g.
-`AIT_OLLAMA_MODEL`, `AIT_WHISPER_COMPUTE_TYPE`).
+
+## Running
+
+```bash
+# Start the API (create_app is a uvicorn factory)
+uv run uvicorn ai_transcriber.api:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Ingestion endpoints:
+
+```bash
+# Upload a Spanish video; returns JSON metadata including the new video_id
+curl -F "file=@/path/to/clip.mp4" http://127.0.0.1:8000/api/videos
+
+# Fetch a video's metadata
+curl http://127.0.0.1:8000/api/videos/<video_id>
+```
+
+Uploaded videos, extracted audio, and the SQLite database are written under
+`./data/` by default (override with `AIT_DATA_DIR`).
+
+## Configuration
+
+All settings are overridable via `AIT_`-prefixed environment variables (or a
+`.env` file in the project root):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AIT_DATA_DIR` | `data` | Root for videos, audio, and the SQLite database |
+| `AIT_WHISPER_MODEL` | `large-v3` | faster-whisper model |
+| `AIT_WHISPER_COMPUTE_TYPE` | `int8_float16` | ASR precision / VRAM trade-off |
+| `AIT_LANGUAGE` | `es` | Forced transcription language |
+| `AIT_OLLAMA_HOST` | `http://127.0.0.1:11434` | Ollama server URL |
+| `AIT_OLLAMA_MODEL` | `qwen2.5:7b-instruct` | Auditor model |
+| `AIT_RECOMMENDED_VRAM_GB` | `6.0` | Preflight VRAM warning threshold |
+
+## Project layout
+
+```
+src/ai_transcriber/
+  config.py      env-overridable Settings (AIT_ prefix)
+  doctor.py      preflight environment check
+  models.py      Video / VideoStatus value objects
+  audio.py       ffmpeg WAV extraction + duration probing
+  storage.py     SQLite VideoRepository
+  ingestion.py   IngestionService (upload -> audio -> metadata)
+  api.py         FastAPI app factory + endpoints
+tests/           unit + integration tests (pytest)
+```
 
 ## Development
 

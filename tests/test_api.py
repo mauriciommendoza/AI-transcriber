@@ -1,0 +1,90 @@
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import ai_transcriber.ingestion as ingestion
+from ai_transcriber.api import create_app
+from ai_transcriber.audio import AudioExtractionError
+from ai_transcriber.config import Settings
+from ai_transcriber.ingestion import new_video_id
+
+# --- 🟢 Unit: new_video_id ---------------------------------------------------
+
+
+def test_new_video_id_returns_32_lowercase_hex() -> None:
+    # Act / Assert
+    assert re.fullmatch(r"[0-9a-f]{32}", new_video_id()) is not None
+
+
+def test_new_video_id_returns_unique_values() -> None:
+    # Act / Assert
+    assert new_video_id() != new_video_id()
+
+
+# --- 🟡 Integration: ingestion endpoints (real app + SQLite, ffmpeg mocked) --
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    settings = Settings(data_dir=tmp_path / "data")
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def stub_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace the external ffmpeg calls so endpoint tests stay fast and hermetic."""
+    monkeypatch.setattr(ingestion, "extract_wav", lambda *args, **kwargs: None)
+    monkeypatch.setattr(ingestion, "probe_duration_seconds", lambda *args, **kwargs: 1.5)
+
+
+def test_upload_video_when_valid_returns_201_with_metadata(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Act
+    response = client.post("/api/videos", files={"file": ("clip.mp4", b"fake-bytes", "video/mp4")})
+
+    # Assert
+    assert response.status_code == 201
+    body = response.json()
+    assert body["duration_s"] == 1.5
+    assert body["status"] == "uploaded"
+    assert body["language"] == "es"
+
+
+def test_uploaded_video_is_retrievable_via_get(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    created = client.post(
+        "/api/videos", files={"file": ("clip.mp4", b"fake-bytes", "video/mp4")}
+    ).json()
+
+    # Act
+    fetched = client.get(f"/api/videos/{created['id']}")
+
+    # Assert
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == created["id"]
+
+
+def test_upload_video_when_extraction_fails_returns_422(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    def _raise(*args: object, **kwargs: object) -> None:
+        raise AudioExtractionError("no audio stream found")
+
+    monkeypatch.setattr(ingestion, "extract_wav", _raise)
+
+    # Act
+    response = client.post("/api/videos", files={"file": ("clip.mp4", b"x", "video/mp4")})
+
+    # Assert
+    assert response.status_code == 422
+
+
+def test_get_video_when_id_unknown_returns_404(client: TestClient) -> None:
+    # Act / Assert
+    assert client.get("/api/videos/unknown-id").status_code == 404
