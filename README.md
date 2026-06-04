@@ -158,6 +158,17 @@ src/ai_transcriber/
 tests/             unit + integration tests (pytest)
 ```
 
+## Docker
+
+```bash
+docker build -t ai-transcriber .
+docker run --rm -p 8000:8000 -v ai-transcriber-data:/data \
+  -e AIT_OLLAMA_HOST=http://host.docker.internal:11434 ai-transcriber
+```
+
+The image runs CPU transcription by default; for GPU use a CUDA base image + the NVIDIA
+Container Toolkit (`--gpus all`). Ollama runs on the host — point `AIT_OLLAMA_HOST` at it.
+
 ## Development
 
 ```bash
@@ -166,6 +177,8 @@ uv run ruff check .
 uv run mypy
 uv run pytest
 ```
+
+These same checks run in CI (`.github/workflows/ci.yml`) on every push and pull request.
 
 ## Branching
 
