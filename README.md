@@ -8,14 +8,12 @@ data for later fine-tuning.
 **Spanish in, Spanish text out.** Runs entirely on a local NVIDIA GPU — no paid
 APIs, no API keys, fully offline after the one-time model downloads.
 
-> **Status — in active development.** Implemented so far: the environment preflight
-> (`ai-transcriber-doctor`), video ingestion (upload → 16 kHz mono WAV → SQLite
-> metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
-> with GPU→CPU fallback), the transcription API, Range-enabled media streaming, transcript
-> export (SRT/VTT/TXT), a **web player** with synced word highlighting + click-to-seek,
-> the **Ollama auditor**, a full **in-browser editor**, and **correction capture** — every
-> accepted edit is logged to `data/corrections.jsonl` as an (audio, corrected-text) pair.
-> Next: end-to-end smoke + hand-off docs.
+> **Status — feature-complete.** The full pipeline works end to end: ingest → transcribe
+> (faster-whisper, word timestamps + confidence) → audit (Ollama, low-confidence spans) →
+> in-browser player/editor (synced highlight, inline edits, accept/reject suggestions) →
+> correction capture to `data/corrections.jsonl` as (audio, corrected-text) training pairs.
+> Out of scope for now: the LoRA/GGUF training pipeline (this build only *collects* the
+> dataset), speaker diarization, auth, and any non-Spanish language.
 
 ## Architecture
 
@@ -40,6 +38,21 @@ ffmpeg is **not** required system-wide — a static binary ships with the
 
 The first transcription downloads the chosen Whisper model from Hugging Face
 (~3 GB for `large-v3`); after that it runs fully offline.
+
+GPU transcription uses CTranslate2, which needs the **CUDA 12 runtime + cuDNN 9** libraries
+on the system path. If they are missing, the transcriber automatically falls back to CPU
+(slower) — the preflight reports this, and `AIT_WHISPER_DEVICE=cpu` forces it.
+
+## Setup (new machine)
+
+1. Install [uv](https://docs.astral.sh/uv/) and clone this repo.
+2. `uv sync` — creates the virtualenv and fetches all dependencies (incl. the bundled ffmpeg).
+3. Install [Ollama](https://ollama.com/) and pull the auditor model:
+   `ollama pull qwen2.5:7b-instruct`.
+4. `uv run ai-transcriber-doctor` — verify the machine (see Preflight check).
+5. Start the server and open it in a browser (see Running).
+
+Everything is local and offline after the one-time model downloads.
 
 ## Preflight check
 
@@ -123,14 +136,26 @@ All settings are overridable via `AIT_`-prefixed environment variables (or a
 
 ```
 src/ai_transcriber/
-  config.py      env-overridable Settings (AIT_ prefix)
-  doctor.py      preflight environment check
-  models.py      Video / VideoStatus value objects
-  audio.py       ffmpeg WAV extraction + duration probing
-  storage.py     SQLite VideoRepository
-  ingestion.py   IngestionService (upload -> audio -> metadata)
-  api.py         FastAPI app factory + endpoints
-tests/           unit + integration tests (pytest)
+  config.py        env-overridable Settings (AIT_ prefix)
+  doctor.py        preflight environment check (ai-transcriber-doctor)
+  models.py        Pydantic value objects (Video, Transcript, Suggestion, CorrectionRecord, ...)
+  interfaces.py    Transcriber + ChatModel Protocols (the swap seams)
+  audio.py         ffmpeg WAV extraction, duration probe, clip cutting
+  storage.py       SQLite VideoRepository
+  ingestion.py     IngestionService (upload -> audio -> metadata)
+  transcription.py transcript shaping (raw ASR -> schema)
+  asr.py           FasterWhisperTranscriber (GPU->CPU fallback)
+  transcripts.py   TranscriptStore (per-video JSON)
+  auditing.py      Auditor (prompt build + suggestion parse/validate)
+  ollama_chat.py   OllamaChatModel (local LLM over HTTP)
+  suggestions.py   SuggestionStore (per-video JSON)
+  editing.py       apply_word_edit
+  corrections.py   CorrectionStore + CorrectionService (JSONL dataset + audio clips)
+  export.py        SRT / VTT / TXT formatters
+  pipeline.py      TranscriptionService + AuditService (orchestration + status)
+  api.py           FastAPI app factory + all endpoints
+  web/index.html   single-page player/editor (offline, vanilla JS)
+tests/             unit + integration tests (pytest)
 ```
 
 ## Development
