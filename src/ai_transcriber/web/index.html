@@ -129,6 +129,7 @@
         <div class="video-wrap">
           <video id="video" controls preload="metadata"></video>
           <div class="toolbar">
+            <button id="transcribe-btn" class="ghost" hidden>Transcribe</button>
             <button id="audit-btn" class="ghost" hidden>Audit (LLM review)</button>
           </div>
           <div class="status-bar" id="status-bar"></div>
@@ -179,6 +180,7 @@
         video: document.getElementById("video"),
         statusBar: document.getElementById("status-bar"),
         transcript: document.getElementById("transcript"),
+        transcribeBtn: document.getElementById("transcribe-btn"),
         auditBtn: document.getElementById("audit-btn"),
       };
 
@@ -232,31 +234,43 @@
         clearTranscript();
         await refreshVideoList();
         const video = await api.getVideo(id);
-        if (video.status === "transcribed") {
+        els.transcribeBtn.hidden = false;
+        els.transcribeBtn.disabled = false;
+        els.transcribeBtn.textContent = video.status === "uploaded" ? "Transcribe" : "Re-transcribe";
+        if (video.status === "transcribed" || video.status === "audited") {
           await loadTranscript(id);
-        } else if (video.status === "failed") {
-          setStatus("Transcription failed.");
+        } else if (video.status === "transcribing") {
+          setStatus("Transcribing… (large videos can take several minutes)");
+          pollTranscription(id);
+        } else if (video.status === "uploaded") {
+          await runTranscribe(id);
         } else {
-          await ensureTranscription(id, video.status);
+          setStatus("Transcription failed — click Re-transcribe to retry.");
         }
       }
 
-      async function ensureTranscription(id, status) {
-        if (status === "uploaded") {
-          await api.transcribe(id);
-        }
+      async function runTranscribe(id) {
+        els.transcribeBtn.disabled = true;
         setStatus("Transcribing… (large videos can take several minutes)");
+        await api.transcribe(id);
+        pollTranscription(id);
+      }
+
+      function pollTranscription(id) {
+        if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(async () => {
-          const v = await api.getVideo(id);
-          if (v.status === "transcribed") {
+          const video = await api.getVideo(id);
+          if (video.status === "transcribed") {
             clearInterval(pollTimer);
             pollTimer = null;
             await loadTranscript(id);
             await refreshVideoList();
-          } else if (v.status === "failed") {
+            els.transcribeBtn.disabled = false;
+          } else if (video.status === "failed") {
             clearInterval(pollTimer);
             pollTimer = null;
-            setStatus("Transcription failed.");
+            setStatus("Transcription failed — click Re-transcribe to retry.");
+            els.transcribeBtn.disabled = false;
           }
         }, 2000);
       }
@@ -264,12 +278,13 @@
       async function loadTranscript(id) {
         const transcript = await api.getTranscript(id);
         if (!transcript) {
-          setStatus("No transcript available yet.");
+          setStatus("No transcript found — use the Transcribe button above.");
           return;
         }
         renderTranscript(transcript);
         await loadSuggestions(id);
         els.auditBtn.hidden = false;
+        els.transcribeBtn.textContent = "Re-transcribe";
         const wordCount = words.length;
         setStatus(`${transcript.language} · ${transcript.segments.length} segments · ${wordCount} words`);
       }
@@ -523,6 +538,10 @@
         } catch (err) {
           setStatus(`Upload failed: ${err.message}`);
         }
+      });
+
+      els.transcribeBtn.addEventListener("click", () => {
+        if (currentId) runTranscribe(currentId);
       });
 
       els.auditBtn.addEventListener("click", () => {
