@@ -35,6 +35,7 @@ class Word(BaseModel):
     start: float
     end: float
     prob: float
+    edited: bool = False
 
 
 class Segment(BaseModel):

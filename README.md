@@ -13,8 +13,9 @@ APIs, no API keys, fully offline after the one-time model downloads.
 > metadata), and the faster-whisper transcriber (word-timestamped Spanish transcript
 > with GPU→CPU fallback), the transcription API, Range-enabled media streaming, transcript
 > export (SRT/VTT/TXT), a **web player** with synced word highlighting + click-to-seek,
-> and the **Ollama auditor** (span-scoped suggestions on low-confidence words). Next:
-> inline editing (apply/accept suggestions) + correction capture.
+> the **Ollama auditor** (span-scoped suggestions on low-confidence words), and **inline
+> word editing** in the player. Next: accept/reject auditor suggestions in the UI, then
+> correction capture (training data).
 
 ## Architecture
 
@@ -62,7 +63,8 @@ uv run uvicorn ai_transcriber.api:create_app --factory --host 127.0.0.1 --port 8
 
 Then open **http://127.0.0.1:8000/** in a browser for the player: upload a Spanish video,
 watch it transcribe, then play it with the active word highlighted in sync — click any
-word to jump there, and press Space to play/pause.
+word to jump there, and press Space to play/pause. Double-click a word to correct it
+(saved automatically); low-confidence words are underlined amber, edited words turn green.
 
 Or drive the same API directly (this is what the page uses):
 

@@ -5,11 +5,13 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse
+from pydantic import BaseModel
 
 from ai_transcriber.asr import FasterWhisperTranscriber
 from ai_transcriber.audio import AudioExtractionError
 from ai_transcriber.auditing import Auditor
 from ai_transcriber.config import Settings, get_settings
+from ai_transcriber.editing import WordEditError, apply_word_edit
 from ai_transcriber.export import (
     SUPPORTED_FORMATS,
     UnsupportedFormatError,
@@ -26,6 +28,10 @@ from ai_transcriber.suggestions import SuggestionStore
 from ai_transcriber.transcripts import TranscriptStore
 
 _WEB_DIR = Path(__file__).parent / "web"
+
+
+class WordEditRequest(BaseModel):
+    text: str
 
 
 def create_app(
@@ -120,6 +126,20 @@ def create_app(
         if transcript is None:
             raise HTTPException(status_code=404, detail="transcript not found")
         return transcript
+
+    @app.patch("/api/videos/{video_id}/segments/{segment_id}/words/{word_index}")
+    def edit_word(
+        video_id: str, segment_id: int, word_index: int, edit: WordEditRequest
+    ) -> Transcript:
+        transcript = transcript_store.load(video_id)
+        if transcript is None:
+            raise HTTPException(status_code=404, detail="transcript not found")
+        try:
+            updated, _ = apply_word_edit(transcript, segment_id, word_index, edit.text)
+        except WordEditError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        transcript_store.save(updated)
+        return updated
 
     @app.post("/api/videos/{video_id}/audit", status_code=202)
     def audit_video(video_id: str, background: BackgroundTasks) -> Video:

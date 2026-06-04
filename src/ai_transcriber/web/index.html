@@ -13,6 +13,8 @@
         --line: #e6e3de;
         --accent: #2f6f8f;
         --accent-soft: #d8ecf3;
+        --amber: #c77d11;
+        --green: #2e7d32;
         --shadow: 0 1px 3px rgba(31, 41, 51, 0.08);
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       }
@@ -87,6 +89,13 @@
       .word { cursor: pointer; border-radius: 4px; padding: 0 1px; transition: background 80ms ease; }
       .word:hover { text-decoration: underline; text-decoration-color: var(--muted); }
       .word.active { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+      .word.low-conf { text-decoration: underline wavy var(--amber); text-underline-offset: 3px; }
+      .word.edited { color: var(--green); }
+      .word.editing { background: #fff6d6; outline: 1px solid var(--amber); border-radius: 4px; }
+      .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.74rem; color: var(--muted); margin-top: 8px; }
+      .legend .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; vertical-align: middle; margin-right: 4px; }
+      .legend .swatch.low { background: var(--amber); }
+      .legend .swatch.edited { background: var(--green); }
       @media (max-width: 720px) {
         body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
         .sidebar { border-right: none; border-bottom: 1px solid var(--line); }
@@ -110,6 +119,11 @@
         <div class="video-wrap">
           <video id="video" controls preload="metadata"></video>
           <div class="status-bar" id="status-bar"></div>
+          <div class="legend">
+            <span><span class="swatch low"></span>low confidence</span>
+            <span><span class="swatch edited"></span>edited</span>
+            <span>click a word to seek · double-click to edit</span>
+          </div>
         </div>
         <div class="transcript" id="transcript"></div>
       </div>
@@ -237,6 +251,9 @@
         setStatus(`${transcript.language} · ${transcript.segments.length} segments · ${wordCount} words`);
       }
 
+      const LOW_CONFIDENCE = 0.5;
+      let editTimer = null;
+
       function renderTranscript(transcript) {
         clearTranscript();
         for (const segment of transcript.segments) {
@@ -245,21 +262,91 @@
           if (segment.words.length === 0) {
             p.textContent = segment.text;
           } else {
-            for (const w of segment.words) {
+            segment.words.forEach((word, index) => {
               const span = document.createElement("span");
               span.className = "word";
-              span.textContent = w.w + " ";
-              span.addEventListener("click", () => {
-                els.video.currentTime = w.start;
-                els.video.play();
-              });
+              if (word.prob < LOW_CONFIDENCE) span.classList.add("low-conf");
+              if (word.edited) span.classList.add("edited");
+              span.textContent = word.w;
+              span.dataset.segId = String(segment.id);
+              span.dataset.wordIdx = String(index);
+              span.dataset.original = word.w;
+              wireWord(span, word);
               p.appendChild(span);
-              words.push({ start: w.start, end: w.end, el: span });
-            }
+              p.appendChild(document.createTextNode(" "));
+              words.push({ start: word.start, end: word.end, el: span });
+            });
           }
           els.transcript.appendChild(p);
         }
         words.sort((a, b) => a.start - b.start);
+      }
+
+      function wireWord(span, word) {
+        let clickTimer = null;
+        span.addEventListener("click", () => {
+          if (span.isContentEditable) return;
+          if (clickTimer) clearTimeout(clickTimer);
+          clickTimer = setTimeout(() => {
+            els.video.currentTime = word.start;
+            els.video.play();
+          }, 200);
+        });
+        span.addEventListener("dblclick", (event) => {
+          event.preventDefault();
+          if (clickTimer) clearTimeout(clickTimer);
+          span.setAttribute("contenteditable", "plaintext-only");
+          span.classList.add("editing");
+          span.focus();
+          document.getSelection()?.selectAllChildren(span);
+        });
+        span.addEventListener("input", () => {
+          if (editTimer) clearTimeout(editTimer);
+          editTimer = setTimeout(() => saveWord(span), 700);
+        });
+        span.addEventListener("blur", () => {
+          if (editTimer) {
+            clearTimeout(editTimer);
+            editTimer = null;
+          }
+          span.removeAttribute("contenteditable");
+          span.classList.remove("editing");
+          saveWord(span);
+        });
+        span.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            span.blur();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            span.textContent = span.dataset.original;
+            span.blur();
+          }
+        });
+      }
+
+      async function saveWord(span) {
+        const text = (span.textContent || "").trim();
+        if (!text || text === span.dataset.original) return;
+        try {
+          const response = await fetch(
+            `/api/videos/${currentId}/segments/${span.dataset.segId}/words/${span.dataset.wordIdx}`,
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text }),
+            },
+          );
+          if (!response.ok) {
+            setStatus("Edit failed to save.");
+            return;
+          }
+          span.dataset.original = text;
+          span.textContent = text;
+          span.classList.add("edited");
+        } catch (error) {
+          setStatus(`Edit failed: ${error.message}`);
+        }
       }
 
       function findActiveIndex(time) {

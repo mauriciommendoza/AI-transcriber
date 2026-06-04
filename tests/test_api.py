@@ -170,6 +170,52 @@ def test_get_transcript_before_transcription_returns_404(
     assert client.get(f"/api/videos/{video_id}/transcript").status_code == 404
 
 
+def test_edit_word_updates_and_persists_transcript(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
+
+    # Act
+    response = client.patch(f"/api/videos/{video_id}/segments/0/words/0", json={"text": "ola"})
+
+    # Assert
+    assert response.status_code == 200
+    word = response.json()["segments"][0]["words"][0]
+    assert word["w"] == "ola"
+    assert word["edited"] is True
+    persisted = client.get(f"/api/videos/{video_id}/transcript").json()
+    assert persisted["segments"][0]["words"][0]["w"] == "ola"
+
+
+def test_edit_word_before_transcription_returns_404(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    video_id = _upload(client)
+
+    # Act / Assert
+    assert (
+        client.patch(f"/api/videos/{video_id}/segments/0/words/0", json={"text": "x"}).status_code
+        == 404
+    )
+
+
+def test_edit_word_when_index_out_of_range_returns_404(
+    client: TestClient, stub_extraction: None
+) -> None:
+    # Arrange
+    video_id = _upload(client)
+    client.post(f"/api/videos/{video_id}/transcribe")
+
+    # Act / Assert
+    assert (
+        client.patch(f"/api/videos/{video_id}/segments/0/words/99", json={"text": "x"}).status_code
+        == 404
+    )
+
+
 def test_audit_runs_and_makes_suggestions_available(
     client: TestClient, stub_extraction: None
 ) -> None:
