@@ -17,6 +17,7 @@
         font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       }
       * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
       body {
         margin: 0;
         background: var(--bg);
@@ -318,6 +319,11 @@
           else els.video.pause();
         }
       });
+
+      // Keep the list current: a tab opened before a video existed, or one whose
+      // transcription finished in the background, refreshes without a manual reload.
+      window.addEventListener("focus", () => refreshVideoList());
+      setInterval(() => refreshVideoList(), 5000);
 
       refreshVideoList();
     </script>
