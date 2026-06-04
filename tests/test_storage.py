@@ -70,3 +70,15 @@ def test_set_status_updates_persisted_status(tmp_path: Path) -> None:
     fetched = repository.get("abc")
     assert fetched is not None
     assert fetched.status is VideoStatus.TRANSCRIBED
+
+
+def test_delete_removes_the_video(tmp_path: Path) -> None:
+    # Arrange
+    repository = _repository(tmp_path)
+    repository.add(_video("abc", dt.datetime(2026, 6, 3, tzinfo=dt.UTC)))
+
+    # Act
+    repository.delete("abc")
+
+    # Assert
+    assert repository.get("abc") is None

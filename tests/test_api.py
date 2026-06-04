@@ -362,3 +362,22 @@ def test_index_serves_the_player_page(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert "AI Transcriber" in response.text
+
+
+def test_delete_video_removes_it_from_the_list(client: TestClient, stub_extraction: None) -> None:
+    # Arrange
+    video_id = _upload(client)
+
+    # Act
+    deleted = client.delete(f"/api/videos/{video_id}")
+
+    # Assert
+    assert deleted.status_code == 204
+    assert client.get(f"/api/videos/{video_id}").status_code == 404
+    ids = {video["id"] for video in client.get("/api/videos").json()}
+    assert video_id not in ids
+
+
+def test_delete_video_when_unknown_returns_404(client: TestClient) -> None:
+    # Act / Assert
+    assert client.delete("/api/videos/unknown-id").status_code == 404

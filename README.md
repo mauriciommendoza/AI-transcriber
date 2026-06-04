@@ -74,8 +74,9 @@ run as-is. The command exits non-zero if any check fails, so it can gate startup
 ## Running
 
 ```bash
-# Start the API (create_app is a uvicorn factory)
-uv run uvicorn ai_transcriber.api:create_app --factory --host 127.0.0.1 --port 8000
+# Start the API (create_app is a uvicorn factory). Ctrl+C stops it within a few seconds;
+# or just close the terminal window.
+uv run uvicorn ai_transcriber.api:create_app --factory --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 5
 ```
 
 Then open **http://127.0.0.1:8000/** in a browser for the player: upload a Spanish video,

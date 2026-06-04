@@ -117,6 +117,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="video not found")
         return video
 
+    @app.delete("/api/videos/{video_id}", status_code=204)
+    def delete_video(video_id: str) -> Response:
+        video = repository.get(video_id)
+        if video is None:
+            raise HTTPException(status_code=404, detail="video not found")
+        for path in (
+            Path(video.source_path),
+            Path(video.audio_path),
+            transcript_store.path_for(video_id),
+            suggestion_store.path_for(video_id),
+        ):
+            path.unlink(missing_ok=True)
+        for clip in active_settings.clips_dir.glob(f"{video_id}_*.wav"):
+            clip.unlink(missing_ok=True)
+        repository.delete(video_id)
+        return Response(status_code=204)
+
     @app.post("/api/videos/{video_id}/transcribe", status_code=202)
     def transcribe_video(video_id: str, background: BackgroundTasks) -> Video:
         video = repository.get(video_id)

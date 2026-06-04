@@ -74,6 +74,11 @@ class VideoRepository:
             )
             connection.commit()
 
+    def delete(self, video_id: str) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute("DELETE FROM videos WHERE id = ?", (video_id,))
+            connection.commit()
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self._db_path)
         connection.row_factory = sqlite3.Row
